@@ -13,6 +13,9 @@ type Stats struct {
 	ProfitFactor       float64
 	MaxDrawdown        float64
 	TotalPnL           float64
+	InitialCapital     float64
+	FinalCapital       float64
+	ROI                float64
 	AvgWin             float64
 	AvgLoss            float64
 	WinCount           int
@@ -24,9 +27,9 @@ type Stats struct {
 	AvgDuration        time.Duration
 }
 
-func CalculateStats(trades []*model.Trade) Stats {
+func CalculateStats(trades []*model.Trade, initialCapital float64) Stats {
 	if len(trades) == 0 {
-		return Stats{}
+		return Stats{InitialCapital: initialCapital, FinalCapital: initialCapital}
 	}
 
 	wins := 0
@@ -115,6 +118,12 @@ func CalculateStats(trades []*model.Trade) Stats {
 	if len(trades) > 0 {
 		avgDuration = time.Duration(totalDuration / int64(len(trades))) * time.Millisecond
 	}
+	
+	finalCapital := initialCapital + totalPnL
+	roi := 0.0
+	if initialCapital > 0 {
+		roi = (totalPnL / initialCapital) * 100.0
+	}
 
 	return Stats{
 		TotalTrades:          len(trades),
@@ -122,6 +131,9 @@ func CalculateStats(trades []*model.Trade) Stats {
 		ProfitFactor:         pf,
 		MaxDrawdown:          drawdown,
 		TotalPnL:             totalPnL,
+		InitialCapital:       initialCapital,
+		FinalCapital:         finalCapital,
+		ROI:                  roi,
 		AvgWin:               avgWin,
 		AvgLoss:              avgLoss,
 		WinCount:             wins,

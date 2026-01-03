@@ -4,13 +4,17 @@ import (
 	"fmt"
 	"go-backtesting/internal/analysis"
 	"go-backtesting/internal/model"
+	"math"
 )
 
 type Config struct {
-	LookbackPeriod int
-	StopLossBuffer float64 // % buffer for stop loss
-	Leverage       float64 // Leverage multiplier (e.g. 10.0)
-	ADXThreshold   float64 // ADX threshold (e.g. 30.0)
+	LookbackPeriod     int
+	InitialCapital     float64 // Starting capital
+	RiskPerTradePct    float64 // % of balance to use per trade (e.g. 0.5 for 50%)
+	MaxPositionSizeBTC float64 // Max trade size in BTC (e.g. 0.1)
+	StopLossBuffer     float64 // % buffer for stop loss
+	Leverage           float64 // Leverage multiplier
+	ADXThreshold       float64 // ADX threshold
 	
 	// Indicator Settings
 	BBPeriod   int
@@ -19,45 +23,44 @@ type Config struct {
 	RSIPeriod  int
 	
 	// Strategy Thresholds
-	RSIOversold   float64 // Entry Long
-	RSIOverbought float64 // Entry Short
-	RSIWeakLong   float64 // Exit Long at Middle Band if RSI <= this
-	RSIWeakShort  float64 // Exit Short at Middle Band if RSI >= this
+	RSIOversold   float64
+	RSIOverbought float64
+	RSIWeakLong   float64
+	RSIWeakShort  float64
 }
 
 type Engine struct {
 	Candles []model.Candle
 	Config  Config
 	
-	Trades       []*model.Trade
-	ActiveLongs  []*model.Trade
-	ActiveShorts []*model.Trade
+	Trades         []*model.Trade
+	ActiveLongs    []*model.Trade
+	ActiveShorts   []*model.Trade
+	CurrentBalance float64 // Tracks real-time balance
 	
 	TradeIDCounter int
 }
 
 func NewEngine(candles []model.Candle, cfg Config) *Engine {
 	return &Engine{
-		Candles: candles,
-		Config:  cfg,
+		Candles:        candles,
+		Config:         cfg,
+		CurrentBalance: cfg.InitialCapital,
 	}
 }
 
 func (e *Engine) Run() {
-	// Need at least LookbackPeriod candles to start
 	if len(e.Candles) < e.Config.LookbackPeriod {
 		fmt.Println("Not enough data for lookback period")
 		return
 	}
 
-	// Pre-calculate Indicators
 	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, e.Config.BBPeriod, e.Config.BBStdDev)
 	adxValues := analysis.CalculateADX(e.Candles, 14)
 	emaTrend := analysis.CalculateEMA(e.Candles, e.Config.EMAPeriod)
 	rsiValues := analysis.CalculateRSI(e.Candles, e.Config.RSIPeriod)
 
 	for i := e.Config.LookbackPeriod; i < len(e.Candles); i++ {
-		// 1. Prepare Data
 		currentCandle := e.Candles[i]
 		
 		uBB := upperBB[i]
@@ -67,7 +70,7 @@ func (e *Engine) Run() {
 		currentEMA := emaTrend[i]
 		currentRSI := rsiValues[i]
 		
-		// 2. Manage Exits (Dynamic TP based on RSI at Middle Band)
+		// 2. Manage Exits
 		e.checkExits(currentCandle, uBB, mBB, lBB, currentRSI)
 		
 		// 3. Check Entries
@@ -84,15 +87,31 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 		return
 	}
 	
-	// Trend Filter (EMA 50)
+	// Position Sizing Logic
+	// 1. Calculate Max Allowed Position Value based on Balance & Risk %
+	// Allowed Margin = Balance * RiskPct
+	// Allowed Position Value = Allowed Margin * Leverage
+	allowedMargin := e.CurrentBalance * e.Config.RiskPerTradePct
+	allowedPositionValue := allowedMargin * e.Config.Leverage
+	
+	// 2. Calculate BTC Size
+	calculatedSize := allowedPositionValue / entryPrice
+	
+	// 3. Apply Max BTC Cap
+	tradeSize := math.Min(calculatedSize, e.Config.MaxPositionSizeBTC)
+	
+	// Check if balance is sufficient (Bankruptcy check)
+	if e.CurrentBalance <= 0 || tradeSize <= 0.0001 {
+		return // Cannot trade
+	}
+
+	// Trend Filter
 	isUptrend := curr.Close > ema
 	isDowntrend := curr.Close < ema
 	
-	// Strategy 1: Bollinger Band Mean Reversion
 	isBelowLower := curr.Close < lower
 	isAboveUpper := curr.Close > upper
 	
-	// Strategy 2: RSI Extremes
 	isOversold := rsi < e.Config.RSIOversold
 	isOverbought := rsi > e.Config.RSIOverbought
 	
@@ -106,7 +125,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 			EntryTime:  entryTime,
 			EntryPrice: entryPrice,
 			Side:       "Long",
-			Size:       1.0, 
+			Size:       tradeSize,
 			Active:     true,
 			EntryPattern: pattern + " + EMA Up",
 		}
@@ -124,7 +143,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 			EntryTime:  entryTime,
 			EntryPrice: entryPrice,
 			Side:       "Short",
-			Size:       1.0,
+			Size:       tradeSize,
 			Active:     true,
 			EntryPattern: pattern + " + EMA Down",
 		}
@@ -149,7 +168,6 @@ func (e *Engine) checkExits(curr model.Candle, upperBB, middleBB, lowerBB, rsi f
 				e.closeTrade(t, upperBB, curr.Timestamp, "Target(UpperBB)")
 				closed = true
 			} else if curr.High >= middleBB {
-				// Check Weak Momentum
 				if rsi <= e.Config.RSIWeakLong {
 					e.closeTrade(t, middleBB, curr.Timestamp, "Target(MiddleBB-Weak)")
 					closed = true
@@ -176,7 +194,6 @@ func (e *Engine) checkExits(curr model.Candle, upperBB, middleBB, lowerBB, rsi f
 				e.closeTrade(t, lowerBB, curr.Timestamp, "Target(LowerBB)")
 				closed = true
 			} else if curr.Low <= middleBB {
-				// Check Weak Momentum
 				if rsi >= e.Config.RSIWeakShort {
 					e.closeTrade(t, middleBB, curr.Timestamp, "Target(MiddleBB-Weak)")
 					closed = true
@@ -197,14 +214,33 @@ func (e *Engine) closeTrade(t *model.Trade, price float64, time int64, reason st
 	t.Reason = reason
 	t.Active = false
 	
-	lev := e.Config.Leverage
-	if lev <= 0 { lev = 1.0 }
-
+	// PnL Calculation (Leverage is already reflected in Position Size via Margin, 
+	// but here we calculate PnL on the Position Value)
+	// Actually, Leverage affects Margin required, but PnL is purely (Exit - Entry) * Size.
+	// Wait, previous logic multiplied by Leverage:
+	// t.PnL = (t.ExitPrice - t.EntryPrice) * t.Size * lev
+	// If t.Size is the total Position Size (e.g. 0.1 BTC), then PnL is just Price Diff * Size.
+	// Leverage only determines HOW MUCH BALANCE is used.
+	// So I should REMOVE leverage from PnL calculation if t.Size is the full position size.
+	
+	// Example: Balance $1000. Risk 50%. Margin $500. Lev 10x.
+	// Position Value = $5000.
+	// Price = $50000.
+	// Size = 0.1 BTC.
+	// Price moves to $51000 (+2%).
+	// PnL = (51000 - 50000) * 0.1 = 1000 * 0.1 = $100.
+	// ROI on Margin = 100 / 500 = 20%. (Price 2% * Lev 10 = 20%). Correct.
+	
+	// So, PnL = (Exit - Entry) * Size.
+	
 	if t.Side == "Long" {
-		t.PnL = (t.ExitPrice - t.EntryPrice) * t.Size * lev
+		t.PnL = (t.ExitPrice - t.EntryPrice) * t.Size
 	} else {
-		t.PnL = (t.EntryPrice - t.ExitPrice) * t.Size * lev
+		t.PnL = (t.EntryPrice - t.ExitPrice) * t.Size
 	}
+	
+	// Update Balance (Compounding)
+	e.CurrentBalance += t.PnL
 }
 
 func (e *Engine) nextID() int {

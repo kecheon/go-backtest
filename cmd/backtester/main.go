@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"go-backtesting/internal/backtest"
+	"go-backtesting/internal/downloader"
 	"go-backtesting/internal/model"
 	"go-backtesting/internal/reporting"
 	"os"
@@ -12,13 +13,35 @@ import (
 )
 
 func main() {
-	// 1. Load Data
-	candles, err := loadCandles("btc_5m_1y.csv")
+	// 1. Data Configuration
+	dataCfg := struct {
+		Symbol    string
+		Timeframe string
+		Months    int
+	}{
+		Symbol:    "BTC-USDT-SWAP",
+		Timeframe: "5m",
+		Months:    12, // 1 Year
+	}
+
+	// 2. Check or Download Data
+	filename := fmt.Sprintf("%s_%s_%dM.csv", dataCfg.Symbol, dataCfg.Timeframe, dataCfg.Months)
+	if _, err := os.Stat(filename); os.IsNotExist(err) {
+		fmt.Printf("Data file %s not found. Downloading...\n", filename)
+		filename, err = downloader.FetchAndSave(dataCfg.Symbol, dataCfg.Timeframe, dataCfg.Months)
+		if err != nil {
+			fmt.Println("Error downloading data:", err)
+			return
+		}
+	}
+
+	// 3. Load Data
+	candles, err := loadCandles(filename)
 	if err != nil {
 		fmt.Println("Error loading data:", err)
 		return
 	}
-	fmt.Printf("Loaded %d candles\n", len(candles))
+	fmt.Printf("Loaded %d candles from %s\n", len(candles), filename)
 
 	if len(candles) > 0 {
 		start := time.Unix(candles[0].Timestamp/1000, 0)
@@ -26,15 +49,18 @@ func main() {
 		fmt.Printf("Data Range: %s to %s\n", start.Format("2006-01-02"), end.Format("2006-01-02"))
 	}
 
-	// 2. Configure Strategy (Scalping Setup)
+	// 4. Configure Strategy (Scalping Setup)
 	cfg := backtest.Config{
-		LookbackPeriod: 288,  // 1 day (24 * 12)
-		StopLossBuffer: 0.5,  // 0.5% stop loss
-		Leverage:       10.0, // 10x Leverage
+		LookbackPeriod:     288,     // 1 day (24 * 12)
+		InitialCapital:     10000.0, // Start with $10,000
+		RiskPerTradePct:    0.5,     // Use 50% of balance per trade
+		MaxPositionSizeBTC: 0.1,     // Max trade size cap
+		StopLossBuffer:     0.5,     // 0.5% stop loss
+		Leverage:           10.0,    // 10x Leverage
 
 		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)
 		// For high frequency: disable or set very high
-		ADXThreshold: 40.0,
+		ADXThreshold: 100.0,
 
 		// Indicator Settings
 		BBPeriod:  20,
@@ -49,14 +75,16 @@ func main() {
 		RSIWeakShort:  45.0,
 	}
 
-	// 3. Run Backtest
+	// 5. Run Backtest
 	engine := backtest.NewEngine(candles, cfg)
 	fmt.Println("Running backtest...")
 	engine.Run()
 
-	// 4. Report Results
-	stats := reporting.CalculateStats(engine.Trades)
+	// 6. Report Results
+	stats := reporting.CalculateStats(engine.Trades, cfg.InitialCapital)
 	fmt.Printf("\n=== Backtest Results ===\n")
+	fmt.Printf("Initial Capital: $%.2f\n", stats.InitialCapital)
+	fmt.Printf("Final Capital:   $%.2f (ROI: %.2f%%)\n", stats.FinalCapital, stats.ROI)
 	fmt.Printf("Total Trades: %d (Long: %d, Short: %d)\n", stats.TotalTrades, stats.LongCount, stats.ShortCount)
 	fmt.Printf("Win Rate:     %.2f%% (Wins: %d, Losses: %d)\n", stats.WinRate, stats.WinCount, stats.LossCount)
 	fmt.Printf("Profit Factor: %.2f\n", stats.ProfitFactor)
