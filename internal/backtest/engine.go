@@ -43,7 +43,7 @@ func (e *Engine) Run() {
 
 	// Pre-calculate Indicators
 	// Bollinger Bands (20, 1.5) - Standard Deviation reduced for more signals
-	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, 20, 1.5)
+	upperBB, _, lowerBB := analysis.CalculateBollingerBands(e.Candles, 20, 1.5)
 	// ADX (14)
 	adxValues := analysis.CalculateADX(e.Candles, 14)
 	// EMA (50) for Faster Trend Filter
@@ -56,9 +56,8 @@ func (e *Engine) Run() {
 		window := e.Candles[i-e.Config.LookbackPeriod : i]
 		currentCandle := e.Candles[i]
 		
-		// Current Indicators
+		// Current BB Values
 		uBB := upperBB[i]
-		mBB := middleBB[i]
 		lBB := lowerBB[i]
 		currentADX := adxValues[i]
 		currentEMA := ema50[i]
@@ -70,118 +69,124 @@ func (e *Engine) Run() {
 		patternWindow := []model.Candle{e.Candles[i-1], e.Candles[i]}
 		isBull, isBear, patternName := analysis.CheckPatterns(patternWindow)
 		
-		// 2. Manage Exits
-		e.checkExits(currentCandle, vp, mBB, isBull, isBear)
-		
-		// 3. Check Entries
-		if i+1 < len(e.Candles) {
-			nextOpen := e.Candles[i+1].Open
-			e.checkEntries(currentCandle, uBB, lBB, currentADX, currentEMA, currentRSI, nextOpen, e.Candles[i+1].Timestamp, vp, isBull, isBear, patternName)
-		}
-	}
-}
-
-func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi float64, entryPrice float64, entryTime int64, vp analysis.VolumeProfile, isBull, isBear bool, patternName string) {
-	// ADX Filter - REMOVED
-	
-	// Trend Filter (EMA 50)
-	isUptrend := curr.Close > ema
-	isDowntrend := curr.Close < ema
-	
-	// Strategy 1: Bollinger Band Mean Reversion
-	isBelowLower := curr.Close < lower
-	isAboveUpper := curr.Close > upper
-	
-	// Strategy 2: RSI Extremes (Oversold/Overbought)
-	isOversold := rsi < 30
-	isOverbought := rsi > 70
-	
-	// Long Entry: (BB Lower OR RSI Oversold) AND Uptrend
-	if (isBelowLower || isOversold) && isUptrend {
-		pattern := "BB Lower"
-		if !isBelowLower { pattern = "RSI Oversold" }
-		
-		t := &model.Trade{
-			ID:         e.nextID(),
-			EntryTime:  entryTime,
-			EntryPrice: entryPrice,
-			Side:       "Long",
-			Size:       1.0, 
-			Active:     true,
-			EntryPattern: pattern + " + EMA Up",
-		}
-		e.ActiveLongs = append(e.ActiveLongs, t)
-		e.Trades = append(e.Trades, t)
-	}
-	
-	// Short Entry: (BB Upper OR RSI Overbought) AND Downtrend
-	if (isAboveUpper || isOverbought) && isDowntrend {
-		pattern := "BB Upper"
-		if !isAboveUpper { pattern = "RSI Overbought" }
-		
-		t := &model.Trade{
-			ID:         e.nextID(),
-			EntryTime:  entryTime,
-			EntryPrice: entryPrice,
-			Side:       "Short",
-			Size:       1.0,
-			Active:     true,
-			EntryPattern: pattern + " + EMA Down",
-		}
-		e.ActiveShorts = append(e.ActiveShorts, t)
-		e.Trades = append(e.Trades, t)
-	}
-}
-
-func (e *Engine) checkExits(curr model.Candle, vp analysis.VolumeProfile, middleBB float64, isBull, isBear bool) {
-	buffer := e.Config.StopLossBuffer / 100.0
-	
-	// Target is Middle Band (Mean Reversion)
-	targetPrice := middleBB
-
-	// Long Exits
-	var activeLongs []*model.Trade
-	for _, t := range e.ActiveLongs {
-		closed := false
-		
-		// Stop Loss
-		if curr.Close < vp.VAL * (1.0 - buffer) {
-			e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
-			closed = true
-		} else if curr.High >= targetPrice {
-			// Take Profit at Middle Band
-			e.closeTrade(t, targetPrice, curr.Timestamp, "Target(MB)") 
-			closed = true
+		        // 2. Manage Exits (Pass Upper/Lower Bands for Band-to-Band Target)
+				e.checkExits(currentCandle, vp, uBB, lBB, isBull, isBear)
+				
+				// 3. Check Entries
+				if i+1 < len(e.Candles) {
+					nextOpen := e.Candles[i+1].Open
+					e.checkEntries(currentCandle, uBB, lBB, currentADX, currentEMA, currentRSI, nextOpen, e.Candles[i+1].Timestamp, vp, isBull, isBear, patternName)
+				}
+			}
 		}
 		
-		if !closed {
-			activeLongs = append(activeLongs, t)
+		func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi float64, entryPrice float64, entryTime int64, vp analysis.VolumeProfile, isBull, isBear bool, patternName string) {
+			// ... (Existing checkEntries logic kept as is)
+			// Just need to match the closing brace of the previous function block in the replacement context if needed, 
+		    // but here we are replacing Run call and checkExits definition.
+		    
+		    // Actually, I'll provide the full Run and checkExits to be safe.
+		    
+		    // ADX Filter - REMOVED
+			
+			// Trend Filter (EMA 50)
+			isUptrend := curr.Close > ema
+			isDowntrend := curr.Close < ema
+			
+			// Strategy 1: Bollinger Band Mean Reversion
+			isBelowLower := curr.Close < lower
+			isAboveUpper := curr.Close > upper
+			
+			// Strategy 2: RSI Extremes (Oversold/Overbought)
+			isOversold := rsi < 30
+			isOverbought := rsi > 70
+			
+			// Long Entry: (BB Lower OR RSI Oversold) AND Uptrend
+			if (isBelowLower || isOversold) && isUptrend {
+				pattern := "BB Lower"
+				if !isBelowLower { pattern = "RSI Oversold" }
+				
+				t := &model.Trade{
+					ID:         e.nextID(),
+					EntryTime:  entryTime,
+					EntryPrice: entryPrice,
+					Side:       "Long",
+					Size:       1.0, 
+					Active:     true,
+					EntryPattern: pattern + " + EMA Up",
+				}
+				e.ActiveLongs = append(e.ActiveLongs, t)
+				e.Trades = append(e.Trades, t)
+			}
+			
+			// Short Entry: (BB Upper OR RSI Overbought) AND Downtrend
+			if (isAboveUpper || isOverbought) && isDowntrend {
+				pattern := "BB Upper"
+				if !isAboveUpper { pattern = "RSI Overbought" }
+				
+				t := &model.Trade{
+					ID:         e.nextID(),
+					EntryTime:  entryTime,
+					EntryPrice: entryPrice,
+					Side:       "Short",
+					Size:       1.0,
+					Active:     true,
+					EntryPattern: pattern + " + EMA Down",
+				}
+				e.ActiveShorts = append(e.ActiveShorts, t)
+				e.Trades = append(e.Trades, t)
+			}
 		}
-	}
-	e.ActiveLongs = activeLongs
-
-	// Short Exits
-	var activeShorts []*model.Trade
-	for _, t := range e.ActiveShorts {
-		closed := false
 		
-		// Stop Loss
-		if curr.Close > vp.VAH * (1.0 + buffer) {
-			e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
-			closed = true
-		} else if curr.Low <= targetPrice {
-			// Take Profit at Middle Band
-			e.closeTrade(t, targetPrice, curr.Timestamp, "Target(MB)")
-			closed = true
-		}
+		func (e *Engine) checkExits(curr model.Candle, vp analysis.VolumeProfile, upperBB, lowerBB float64, isBull, isBear bool) {
+			buffer := e.Config.StopLossBuffer / 100.0
+			
+			// Target is Opposite Band (Band-to-Band Trading) for better R/R
+			targetPriceLong := upperBB
+			targetPriceShort := lowerBB
 		
-		if !closed {
-			activeShorts = append(activeShorts, t)
+			// Long Exits
+			var activeLongs []*model.Trade
+			for _, t := range e.ActiveLongs {
+				closed := false
+				
+				// Stop Loss
+				if curr.Close < t.EntryPrice * (1.0 - buffer) {
+					e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
+					closed = true
+				} else if curr.High >= targetPriceLong {
+					// Take Profit at Upper Band
+					e.closeTrade(t, targetPriceLong, curr.Timestamp, "Target(UpperBB)") 
+					closed = true
+				}
+				
+				if !closed {
+					activeLongs = append(activeLongs, t)
+				}
+			}
+			e.ActiveLongs = activeLongs
+		
+			// Short Exits
+			var activeShorts []*model.Trade
+			for _, t := range e.ActiveShorts {
+				closed := false
+				
+				// Stop Loss
+				if curr.Close > t.EntryPrice * (1.0 + buffer) {
+					e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
+					closed = true
+				} else if curr.Low <= targetPriceShort {
+					// Take Profit at Lower Band
+					e.closeTrade(t, targetPriceShort, curr.Timestamp, "Target(LowerBB)")
+					closed = true
+				}
+				
+				if !closed {
+					activeShorts = append(activeShorts, t)
+				}
+			}
+			e.ActiveShorts = activeShorts
 		}
-	}
-	e.ActiveShorts = activeShorts
-}
-
 func (e *Engine) closeTrade(t *model.Trade, price float64, time int64, reason string) {
 	t.ExitPrice = price
 	t.ExitTime = time
