@@ -49,18 +49,16 @@ func main() {
 		fmt.Printf("Data Range: %s to %s\n", start.Format("2006-01-02"), end.Format("2006-01-02"))
 	}
 
-	// 4. Configure Strategy (Scalping Setup)
-	cfg := backtest.Config{
-		LookbackPeriod:     288,     // 1 day (24 * 12)
-		InitialCapital:     10000.0, // Start with $10,000
-		RiskPerTradePct:    0.5,     // Use 50% of balance per trade
-		MaxPositionSizeBTC: 0.1,     // Max trade size cap
-		StopLossBuffer:     0.5,     // 0.5% stop loss
-		Leverage:           10.0,    // 10x Leverage
-
-		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)
-		// For high frequency: disable or set very high
-		ADXThreshold: 100.0,
+		// 4. Configure Strategy (Scalping Setup)
+		cfg := backtest.Config{
+			LookbackPeriod:         288,     // 1 day (24 * 12)
+			InitialCapital:         10000.0, // Start with $10,000
+					FixedPositionValueUSDT: 1000.0,  // Always trade 			,000 worth (Margin = 1000/Lev)
+					StopLossBuffer:         0.5,     // 0.5% stop loss
+					Leverage:               20.0,    // 20x Leverage (Margin $50)
+					
+					// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)		// For high frequency: disable or set very high
+		ADXThreshold: 40.0,
 
 		// Indicator Settings
 		BBPeriod:  20,

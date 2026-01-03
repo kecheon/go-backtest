@@ -4,17 +4,15 @@ import (
 	"fmt"
 	"go-backtesting/internal/analysis"
 	"go-backtesting/internal/model"
-	"math"
 )
 
 type Config struct {
-	LookbackPeriod     int
-	InitialCapital     float64 // Starting capital
-	RiskPerTradePct    float64 // % of balance to use per trade (e.g. 0.5 for 50%)
-	MaxPositionSizeBTC float64 // Max trade size in BTC (e.g. 0.1)
-	StopLossBuffer     float64 // % buffer for stop loss
-	Leverage           float64 // Leverage multiplier
-	ADXThreshold       float64 // ADX threshold
+	LookbackPeriod         int
+	InitialCapital         float64 // Starting capital (e.g. 10000.0)
+	FixedPositionValueUSDT float64 // Fixed trade size in USDT (e.g. 1000.0)
+	StopLossBuffer         float64 // % buffer for stop loss
+	Leverage               float64 // Leverage multiplier (e.g. 10.0)
+	ADXThreshold           float64 // ADX threshold to filter out strong trends (e.g. 30.0)
 	
 	// Indicator Settings
 	BBPeriod   int
@@ -87,25 +85,19 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 		return
 	}
 	
-	// Position Sizing Logic
-	// 1. Calculate Max Allowed Position Value based on Balance & Risk %
-	// Allowed Margin = Balance * RiskPct
-	// Allowed Position Value = Allowed Margin * Leverage
-	allowedMargin := e.CurrentBalance * e.Config.RiskPerTradePct
-	allowedPositionValue := allowedMargin * e.Config.Leverage
+	// Position Sizing: Fixed USDT Value
+	// Required Margin = Position Value / Leverage
+	requiredMargin := e.Config.FixedPositionValueUSDT / e.Config.Leverage
 	
-	// 2. Calculate BTC Size
-	calculatedSize := allowedPositionValue / entryPrice
-	
-	// 3. Apply Max BTC Cap
-	tradeSize := math.Min(calculatedSize, e.Config.MaxPositionSizeBTC)
-	
-	// Check if balance is sufficient (Bankruptcy check)
-	if e.CurrentBalance <= 0 || tradeSize <= 0.0001 {
-		return // Cannot trade
+	// Check if we have enough balance
+	if e.CurrentBalance < requiredMargin {
+		return // Not enough balance to open trade
 	}
+	
+	// Trade Size = Position Value / Entry Price
+	tradeSize := e.Config.FixedPositionValueUSDT / entryPrice
 
-	// Trend Filter
+	// Trend Filter (EMA 50)
 	isUptrend := curr.Close > ema
 	isDowntrend := curr.Close < ema
 	
