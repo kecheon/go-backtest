@@ -106,7 +106,6 @@ func CalculateBollingerBands(candles []model.Candle, period int, stdDevMultiplie
 		return upper, middle, lower
 	}
 
-	// Middle Band is SMA
 	sma := CalculateSMA(candles, period)
 	copy(middle, sma)
 
@@ -123,4 +122,85 @@ func CalculateBollingerBands(candles []model.Candle, period int, stdDevMultiplie
 	}
 
 	return upper, middle, lower
+}
+
+// CalculateADX calculates Average Directional Index using Wilder's Smoothing.
+func CalculateADX(candles []model.Candle, period int) []float64 {
+	length := len(candles)
+	adx := make([]float64, length)
+	if length < period*2 {
+		return adx
+	}
+
+	tr := make([]float64, length)
+	plusDM := make([]float64, length)
+	minusDM := make([]float64, length)
+
+	// 1. Calculate TR, +DM, -DM
+	for i := 1; i < length; i++ {
+		highDiff := candles[i].High - candles[i-1].High
+		lowDiff := candles[i-1].Low - candles[i].Low
+
+		tr[i] = math.Max(candles[i].High-candles[i].Low, math.Max(math.Abs(candles[i].High-candles[i-1].Close), math.Abs(candles[i].Low-candles[i-1].Close)))
+
+		if highDiff > lowDiff && highDiff > 0 {
+			plusDM[i] = highDiff
+		} else {
+			plusDM[i] = 0
+		}
+
+		if lowDiff > highDiff && lowDiff > 0 {
+			minusDM[i] = lowDiff
+		} else {
+			minusDM[i] = 0
+		}
+	}
+
+	// 2. Smoothed TR and DMs (Wilder's Smoothing)
+	smoothTR := make([]float64, length)
+	smoothPlusDM := make([]float64, length)
+	smoothMinusDM := make([]float64, length)
+
+	// First value is sum
+	for i := 1; i <= period; i++ {
+		smoothTR[period] += tr[i]
+		smoothPlusDM[period] += plusDM[i]
+		smoothMinusDM[period] += minusDM[i]
+	}
+
+	for i := period + 1; i < length; i++ {
+		smoothTR[i] = smoothTR[i-1] - (smoothTR[i-1]/float64(period)) + tr[i]
+		smoothPlusDM[i] = smoothPlusDM[i-1] - (smoothPlusDM[i-1]/float64(period)) + plusDM[i]
+		smoothMinusDM[i] = smoothMinusDM[i-1] - (smoothMinusDM[i-1]/float64(period)) + minusDM[i]
+	}
+
+	// 3. Calculate DX and ADX
+	dx := make([]float64, length)
+	for i := period; i < length; i++ {
+		plusDI := 0.0
+		minusDI := 0.0
+		if smoothTR[i] != 0 {
+			plusDI = 100 * smoothPlusDM[i] / smoothTR[i]
+			minusDI = 100 * smoothMinusDM[i] / smoothTR[i]
+		}
+		
+		sumDI := plusDI + minusDI
+		if sumDI != 0 {
+			dx[i] = 100 * math.Abs(plusDI-minusDI) / sumDI
+		}
+	}
+
+	// First ADX is average of DX
+	sumDX := 0.0
+	for i := period; i < period*2; i++ {
+		sumDX += dx[i]
+	}
+	adx[period*2-1] = sumDX / float64(period)
+
+	// Subsequent ADX
+	for i := period*2; i < length; i++ {
+		adx[i] = (adx[i-1]*float64(period-1) + dx[i]) / float64(period)
+	}
+
+	return adx
 }

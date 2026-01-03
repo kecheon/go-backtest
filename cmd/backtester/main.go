@@ -33,6 +33,8 @@ func main() {
 		ValueAreaPct:   0.70,  // 70% VA
 		POCProximity:   0.1,   // 0.1% proximity (Tight entry)
 		StopLossBuffer: 0.5,   // 0.5% stop loss
+		Leverage:       10.0,  // 10x Leverage
+		ADXThreshold:   30.0,  // Filter strong trends
 	}
 
 	// 3. Run Backtest

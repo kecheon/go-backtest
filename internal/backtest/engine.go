@@ -13,6 +13,8 @@ type Config struct {
 	ValueAreaPct   float64
 	POCProximity   float64 // % distance to consider "near"
 	StopLossBuffer float64 // % buffer for stop loss
+	Leverage       float64 // Leverage multiplier (e.g. 10.0)
+	ADXThreshold   float64 // ADX threshold to filter out strong trends (e.g. 30.0)
 }
 
 type Engine struct {
@@ -43,6 +45,8 @@ func (e *Engine) Run() {
 	// Pre-calculate Indicators
 	// Bollinger Bands (20, 2)
 	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, 20, 2.0)
+	// ADX (14)
+	adxValues := analysis.CalculateADX(e.Candles, 14)
 
 	for i := e.Config.LookbackPeriod; i < len(e.Candles); i++ {
 		// 1. Prepare Data
@@ -53,6 +57,7 @@ func (e *Engine) Run() {
 		uBB := upperBB[i]
 		mBB := middleBB[i]
 		lBB := lowerBB[i]
+		currentADX := adxValues[i]
 		
 		vp := analysis.CalculateVolumeProfile(window, e.Config.BinSizePct, e.Config.ValueAreaPct)
 		
@@ -66,14 +71,19 @@ func (e *Engine) Run() {
 		// 3. Check Entries
 		if i+1 < len(e.Candles) {
 			nextOpen := e.Candles[i+1].Open
-			e.checkEntries(currentCandle, uBB, lBB, nextOpen, e.Candles[i+1].Timestamp, vp, isBull, isBear, patternName)
+			e.checkEntries(currentCandle, uBB, lBB, currentADX, nextOpen, e.Candles[i+1].Timestamp, vp, isBull, isBear, patternName)
 		}
 	}
 }
 
-func (e *Engine) checkEntries(curr model.Candle, upper, lower float64, entryPrice float64, entryTime int64, vp analysis.VolumeProfile, isBull, isBear bool, patternName string) {
+func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx float64, entryPrice float64, entryTime int64, vp analysis.VolumeProfile, isBull, isBear bool, patternName string) {
 	// Proximity Threshold
 	prox := e.Config.POCProximity / 100.0 
+	
+	// ADX Filter: Skip entry if trend is too strong (ADX > Threshold)
+	if adx > e.Config.ADXThreshold {
+		return
+	}
 	
 	// Bollinger Band Mean Reversion Strategy (NO CANDLE PATTERNS - PROVEN BEST)
 	
@@ -171,10 +181,13 @@ func (e *Engine) closeTrade(t *model.Trade, price float64, time int64, reason st
 	t.Reason = reason
 	t.Active = false
 	
+	lev := e.Config.Leverage
+	if lev <= 0 { lev = 1.0 }
+
 	if t.Side == "Long" {
-		t.PnL = (t.ExitPrice - t.EntryPrice) * t.Size
+		t.PnL = (t.ExitPrice - t.EntryPrice) * t.Size * lev
 	} else {
-		t.PnL = (t.EntryPrice - t.ExitPrice) * t.Size
+		t.PnL = (t.EntryPrice - t.ExitPrice) * t.Size * lev
 	}
 }
 
