@@ -13,7 +13,7 @@ import (
 
 func main() {
 	// 1. Load Data
-	candles, err := loadCandles("btc_5m.csv")
+	candles, err := loadCandles("btc_5m_1y.csv")
 	if err != nil {
 		fmt.Println("Error loading data:", err)
 		return
@@ -45,11 +45,16 @@ func main() {
 	// 4. Report Results
 	stats := reporting.CalculateStats(engine.Trades)
 	fmt.Printf("\n=== Backtest Results ===\n")
-	fmt.Printf("Total Trades: %d\n", stats.TotalTrades)
-	fmt.Printf("Win Rate:     %.2f%%\n", stats.WinRate)
+	fmt.Printf("Total Trades: %d (Long: %d, Short: %d)\n", stats.TotalTrades, stats.LongCount, stats.ShortCount)
+	fmt.Printf("Win Rate:     %.2f%% (Wins: %d, Losses: %d)\n", stats.WinRate, stats.WinCount, stats.LossCount)
 	fmt.Printf("Profit Factor: %.2f\n", stats.ProfitFactor)
-	fmt.Printf("Max Drawdown:  %.2f\n", stats.MaxDrawdown)
 	fmt.Printf("Total PnL:     %.2f\n", stats.TotalPnL)
+	fmt.Printf("Max Drawdown:  %.2f\n", stats.MaxDrawdown)
+	fmt.Printf("Avg Win:       %.2f\n", stats.AvgWin)
+	fmt.Printf("Avg Loss:      %.2f\n", stats.AvgLoss)
+	fmt.Printf("Max Consec Wins:   %d\n", stats.MaxConsecutiveWins)
+	fmt.Printf("Max Consec Losses: %d\n", stats.MaxConsecutiveLosses)
+	fmt.Printf("Avg Duration:      %s\n", stats.AvgDuration)
 
 	// Save Logs
 	saveTradeLog(engine.Trades)

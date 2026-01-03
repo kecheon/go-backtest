@@ -27,11 +27,11 @@ const (
 	instId    = "BTC-USDT-SWAP"
 	bar       = "5m"
 	limit     = "100" 
-	totalBars = 26000   // Approx 3 months of 5m data
+	totalBars = 105120   // 365 days * 24 hours * 12 (5m bars)
 )
 
 func main() {
-	fmt.Println("Starting OKX Data Download (5m Scalping)...")
+	fmt.Println("Starting OKX Data Download (BTC 5m Scalping - 1 YEAR)...")
 
 	var allCandles []Candle
 	var after string 
@@ -43,7 +43,6 @@ func main() {
 			url += fmt.Sprintf("&after=%s", after)
 		}
 
-		// fmt.Println("Fetching:", url)
 		resp, err := http.Get(url)
 		if err != nil {
 			panic(err)
@@ -79,9 +78,7 @@ func main() {
 			h, _ := strconv.ParseFloat(row[2], 64)
 			l, _ := strconv.ParseFloat(row[3], 64)
 			c, _ := strconv.ParseFloat(row[4], 64)
-			v, _ := strconv.ParseFloat(row[5], 64) // Usually contract volume
-			// OKX SWAP volume is usually in contracts, sometimes volCcy is needed. 
-			// But for POC, any consistent volume metric works.
+			v, _ := strconv.ParseFloat(row[5], 64)
 			
 			allCandles = append(allCandles, Candle{
 				Timestamp: ts,
@@ -93,26 +90,23 @@ func main() {
 			})
 		}
 		
-		// Update cursor: use the timestamp of the last received candle
 		lastTs := result.Data[len(result.Data)-1][0]
 		after = lastTs
 		
-		// Sleep to be nice
-		time.Sleep(200 * time.Millisecond)
+		fmt.Printf("\rDownloaded %d / %d candles...", len(allCandles), totalBars)
+		time.Sleep(100 * time.Millisecond) // Faster requests for big data
 	}
 
-	// Sort candles by timestamp ascending (OKX returns descending)
 	sort.Slice(allCandles, func(i, j int) bool {
 		return allCandles[i].Timestamp < allCandles[j].Timestamp
 	})
 
-	// Trim to requested size if needed, though more is fine
 	if len(allCandles) > totalBars {
 		allCandles = allCandles[len(allCandles)-totalBars:]
 	}
 
 	// Save to CSV
-	file, err := os.Create("btc_5m.csv")
+	file, err := os.Create("btc_5m_1y.csv")
 	if err != nil {
 		panic(err)
 	}
@@ -133,5 +127,5 @@ func main() {
 		})
 	}
 
-	fmt.Printf("Successfully saved %d candles to btc_5m.csv\n", len(allCandles))
+	fmt.Printf("\nSuccessfully saved %d candles to btc_5m_1y.csv\n", len(allCandles))
 }

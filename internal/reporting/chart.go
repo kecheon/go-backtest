@@ -4,14 +4,24 @@ import (
 	"os"
 	"go-backtesting/internal/model"
 	"html/template"
+	"time"
 )
 
 type Stats struct {
-	TotalTrades   int
-	WinRate       float64
-	ProfitFactor  float64
-	MaxDrawdown   float64
-	TotalPnL      float64
+	TotalTrades        int
+	WinRate            float64
+	ProfitFactor       float64
+	MaxDrawdown        float64
+	TotalPnL           float64
+	AvgWin             float64
+	AvgLoss            float64
+	WinCount           int
+	LossCount          int
+	LongCount          int
+	ShortCount         int
+	MaxConsecutiveWins int
+	MaxConsecutiveLosses int
+	AvgDuration        time.Duration
 }
 
 func CalculateStats(trades []*model.Trade) Stats {
@@ -20,6 +30,9 @@ func CalculateStats(trades []*model.Trade) Stats {
 	}
 
 	wins := 0
+	losses := 0
+	longs := 0
+	shorts := 0
 	grossProfit := 0.0
 	grossLoss := 0.0
 	totalPnL := 0.0
@@ -28,16 +41,41 @@ func CalculateStats(trades []*model.Trade) Stats {
 	drawdown := 0.0
 	runningPnL := 0.0
 
+	consecutiveWins := 0
+	consecutiveLosses := 0
+	maxConsecWins := 0
+	maxConsecLosses := 0
+	
+	totalDuration := int64(0)
+
 	for _, t := range trades {
 		if !t.Active {
 			totalPnL += t.PnL
 			runningPnL += t.PnL
 			
+			duration := t.ExitTime - t.EntryTime
+			totalDuration += duration
+			
+			if t.Side == "Long" { longs++ } else { shorts++ }
+
 			if t.PnL > 0 {
 				wins++
 				grossProfit += t.PnL
+				
+				consecutiveWins++
+				consecutiveLosses = 0
+				if consecutiveWins > maxConsecWins {
+					maxConsecWins = consecutiveWins
+				}
 			} else {
+				losses++
 				grossLoss += -t.PnL // positive value
+				
+				consecutiveLosses++
+				consecutiveWins = 0
+				if consecutiveLosses > maxConsecLosses {
+					maxConsecLosses = consecutiveLosses
+				}
 			}
 			
 			// MDD
@@ -62,13 +100,37 @@ func CalculateStats(trades []*model.Trade) Stats {
 	} else if grossProfit > 0 {
 		pf = 999.0 // Infinite
 	}
+	
+	avgWin := 0.0
+	if wins > 0 {
+		avgWin = grossProfit / float64(wins)
+	}
+	
+	avgLoss := 0.0
+	if losses > 0 {
+		avgLoss = grossLoss / float64(losses)
+	}
+	
+	avgDuration := time.Duration(0)
+	if len(trades) > 0 {
+		avgDuration = time.Duration(totalDuration / int64(len(trades))) * time.Millisecond
+	}
 
 	return Stats{
-		TotalTrades:  len(trades),
-		WinRate:      winRate,
-		ProfitFactor: pf,
-		MaxDrawdown:  drawdown,
-		TotalPnL:     totalPnL,
+		TotalTrades:          len(trades),
+		WinRate:              winRate,
+		ProfitFactor:         pf,
+		MaxDrawdown:          drawdown,
+		TotalPnL:             totalPnL,
+		AvgWin:               avgWin,
+		AvgLoss:              avgLoss,
+		WinCount:             wins,
+		LossCount:            losses,
+		LongCount:            longs,
+		ShortCount:           shorts,
+		MaxConsecutiveWins:   maxConsecWins,
+		MaxConsecutiveLosses: maxConsecLosses,
+		AvgDuration:          avgDuration,
 	}
 }
 

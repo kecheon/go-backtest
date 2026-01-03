@@ -2,7 +2,6 @@ package backtest
 
 import (
 	"fmt"
-	"math"
 	"go-backtesting/internal/analysis"
 	"go-backtesting/internal/model"
 )
@@ -43,56 +42,65 @@ func (e *Engine) Run() {
 	}
 
 	// Pre-calculate Indicators
-	// Bollinger Bands (20, 2)
-	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, 20, 2.0)
+	// Bollinger Bands (20, 1.5) - Standard Deviation reduced for more signals
+	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, 20, 1.5)
 	// ADX (14)
 	adxValues := analysis.CalculateADX(e.Candles, 14)
+	// EMA (50) for Faster Trend Filter
+	ema50 := analysis.CalculateEMA(e.Candles, 50)
+	// RSI (14) for Secondary Entry
+	rsiValues := analysis.CalculateRSI(e.Candles, 14)
 
 	for i := e.Config.LookbackPeriod; i < len(e.Candles); i++ {
 		// 1. Prepare Data
 		window := e.Candles[i-e.Config.LookbackPeriod : i]
 		currentCandle := e.Candles[i]
 		
-		// Current BB Values
+		// Current Indicators
 		uBB := upperBB[i]
 		mBB := middleBB[i]
 		lBB := lowerBB[i]
 		currentADX := adxValues[i]
+		currentEMA := ema50[i]
+		currentRSI := rsiValues[i]
 		
 		vp := analysis.CalculateVolumeProfile(window, e.Config.BinSizePct, e.Config.ValueAreaPct)
 		
-		// Check Patterns on the current candle `i`
+		// Check Patterns (Not used in logic but passed)
 		patternWindow := []model.Candle{e.Candles[i-1], e.Candles[i]}
 		isBull, isBear, patternName := analysis.CheckPatterns(patternWindow)
 		
-		// 2. Manage Exits (Pass Middle Band as Target)
+		// 2. Manage Exits
 		e.checkExits(currentCandle, vp, mBB, isBull, isBear)
 		
 		// 3. Check Entries
 		if i+1 < len(e.Candles) {
 			nextOpen := e.Candles[i+1].Open
-			e.checkEntries(currentCandle, uBB, lBB, currentADX, nextOpen, e.Candles[i+1].Timestamp, vp, isBull, isBear, patternName)
+			e.checkEntries(currentCandle, uBB, lBB, currentADX, currentEMA, currentRSI, nextOpen, e.Candles[i+1].Timestamp, vp, isBull, isBear, patternName)
 		}
 	}
 }
 
-func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx float64, entryPrice float64, entryTime int64, vp analysis.VolumeProfile, isBull, isBear bool, patternName string) {
-	// Proximity Threshold
-	prox := e.Config.POCProximity / 100.0 
+func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi float64, entryPrice float64, entryTime int64, vp analysis.VolumeProfile, isBull, isBear bool, patternName string) {
+	// ADX Filter - REMOVED
 	
-	// ADX Filter: Skip entry if trend is too strong (ADX > Threshold)
-	if adx > e.Config.ADXThreshold {
-		return
-	}
+	// Trend Filter (EMA 50)
+	isUptrend := curr.Close > ema
+	isDowntrend := curr.Close < ema
 	
-	// Bollinger Band Mean Reversion Strategy (NO CANDLE PATTERNS - PROVEN BEST)
-	
-	// Long Entry: Close < Lower Band AND Near VAL
-	distToVal := math.Abs(curr.Close - vp.VAL)
-	isNearVal := distToVal <= (vp.VAL * prox)
+	// Strategy 1: Bollinger Band Mean Reversion
 	isBelowLower := curr.Close < lower
+	isAboveUpper := curr.Close > upper
 	
-	if isBelowLower && isNearVal {
+	// Strategy 2: RSI Extremes (Oversold/Overbought)
+	isOversold := rsi < 30
+	isOverbought := rsi > 70
+	
+	// Long Entry: (BB Lower OR RSI Oversold) AND Uptrend
+	if (isBelowLower || isOversold) && isUptrend {
+		pattern := "BB Lower"
+		if !isBelowLower { pattern = "RSI Oversold" }
+		
 		t := &model.Trade{
 			ID:         e.nextID(),
 			EntryTime:  entryTime,
@@ -100,18 +108,17 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx float64, entr
 			Side:       "Long",
 			Size:       1.0, 
 			Active:     true,
-			EntryPattern: "BB Lower",
+			EntryPattern: pattern + " + EMA Up",
 		}
 		e.ActiveLongs = append(e.ActiveLongs, t)
 		e.Trades = append(e.Trades, t)
 	}
 	
-	// Short Entry: Close > Upper Band AND Near VAH
-	distToVah := math.Abs(curr.Close - vp.VAH)
-	isNearVah := distToVah <= (vp.VAH * prox)
-	isAboveUpper := curr.Close > upper
-	
-	if isAboveUpper && isNearVah {
+	// Short Entry: (BB Upper OR RSI Overbought) AND Downtrend
+	if (isAboveUpper || isOverbought) && isDowntrend {
+		pattern := "BB Upper"
+		if !isAboveUpper { pattern = "RSI Overbought" }
+		
 		t := &model.Trade{
 			ID:         e.nextID(),
 			EntryTime:  entryTime,
@@ -119,7 +126,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx float64, entr
 			Side:       "Short",
 			Size:       1.0,
 			Active:     true,
-			EntryPattern: "BB Upper",
+			EntryPattern: pattern + " + EMA Down",
 		}
 		e.ActiveShorts = append(e.ActiveShorts, t)
 		e.Trades = append(e.Trades, t)
