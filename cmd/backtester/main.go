@@ -3,10 +3,10 @@ package main
 import (
 	"encoding/csv"
 	"fmt"
-	"os"
 	"go-backtesting/internal/backtest"
 	"go-backtesting/internal/model"
 	"go-backtesting/internal/reporting"
+	"os"
 	"strconv"
 	"time"
 )
@@ -28,20 +28,20 @@ func main() {
 
 	// 2. Configure Strategy (Scalping Setup)
 	cfg := backtest.Config{
-		LookbackPeriod: 288,   // 1 day (24 * 12)
-		StopLossBuffer: 0.5,   // 0.5% stop loss
-		Leverage:       10.0,  // 10x Leverage
-		
+		LookbackPeriod: 288,  // 1 day (24 * 12)
+		StopLossBuffer: 0.5,  // 0.5% stop loss
+		Leverage:       10.0, // 10x Leverage
+
 		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)
 		// For high frequency: disable or set very high
-		ADXThreshold:   100.0, 
-		
+		ADXThreshold: 40.0,
+
 		// Indicator Settings
-		BBPeriod:   20,
-		BBStdDev:   1.5,
-		EMAPeriod:  50,
-		RSIPeriod:  14,
-		
+		BBPeriod:  20,
+		BBStdDev:  1.5,
+		EMAPeriod: 50,
+		RSIPeriod: 14,
+
 		// Strategy Thresholds
 		RSIOversold:   30.0,
 		RSIOverbought: 70.0,
@@ -70,7 +70,7 @@ func main() {
 
 	// Save Logs
 	saveTradeLog(engine.Trades)
-	
+
 	// Save Chart
 	err = reporting.GenerateHTMLChart(candles, engine.Trades, "chart.html")
 	if err != nil {
@@ -95,8 +95,10 @@ func loadCandles(path string) ([]model.Candle, error) {
 
 	var candles []model.Candle
 	for i, row := range records {
-		if i == 0 { continue } // Header
-		
+		if i == 0 {
+			continue
+		} // Header
+
 		ts, _ := strconv.ParseInt(row[0], 10, 64)
 		o, _ := strconv.ParseFloat(row[1], 64)
 		h, _ := strconv.ParseFloat(row[2], 64)
@@ -119,7 +121,7 @@ func loadCandles(path string) ([]model.Candle, error) {
 func saveTradeLog(trades []*model.Trade) {
 	f, _ := os.Create("trades.csv")
 	defer f.Close()
-	
+
 	fmt.Fprintln(f, "ID,Side,EntryTime,EntryPrice,ExitTime,ExitPrice,PnL,Reason,Pattern")
 	for _, t := range trades {
 		fmt.Fprintf(f, "%d,%s,%d,%.2f,%d,%.2f,%.2f,%s,%s\n",
