@@ -8,12 +8,21 @@ import (
 
 type Config struct {
 	LookbackPeriod int
-	BinSizePct     float64
-	ValueAreaPct   float64
-	POCProximity   float64 // % distance to consider "near"
 	StopLossBuffer float64 // % buffer for stop loss
 	Leverage       float64 // Leverage multiplier (e.g. 10.0)
-	ADXThreshold   float64 // ADX threshold to filter out strong trends (e.g. 30.0)
+	ADXThreshold   float64 // ADX threshold (e.g. 30.0)
+	
+	// Indicator Settings
+	BBPeriod   int
+	BBStdDev   float64
+	EMAPeriod  int
+	RSIPeriod  int
+	
+	// Strategy Thresholds
+	RSIOversold   float64 // Entry Long
+	RSIOverbought float64 // Entry Short
+	RSIWeakLong   float64 // Exit Long at Middle Band if RSI <= this
+	RSIWeakShort  float64 // Exit Short at Middle Band if RSI >= this
 }
 
 type Engine struct {
@@ -41,55 +50,42 @@ func (e *Engine) Run() {
 		return
 	}
 
-	// Pre-calculate Indicators
-	// Bollinger Bands (20, 1.5) - Standard Deviation reduced for more signals
-	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, 20, 1.5)
-	// ADX (14)
-	adxValues := analysis.CalculateADX(e.Candles, 14)
-	// EMA (50) for Faster Trend Filter
-	ema50 := analysis.CalculateEMA(e.Candles, 50)
-	// RSI (14) for Secondary Entry
-	rsiValues := analysis.CalculateRSI(e.Candles, 14)
+	// Pre-calculate Indicators using Config parameters
+	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, e.Config.BBPeriod, e.Config.BBStdDev)
+	adxValues := analysis.CalculateADX(e.Candles, 14) // ADX period usually fixed at 14, or add to config if needed
+	emaTrend := analysis.CalculateEMA(e.Candles, e.Config.EMAPeriod)
+	rsiValues := analysis.CalculateRSI(e.Candles, e.Config.RSIPeriod)
 
 	for i := e.Config.LookbackPeriod; i < len(e.Candles); i++ {
 		// 1. Prepare Data
-		window := e.Candles[i-e.Config.LookbackPeriod : i]
 		currentCandle := e.Candles[i]
 		
-		// Current BB Values
+		// Current Indicators
 		uBB := upperBB[i]
 		mBB := middleBB[i]
 		lBB := lowerBB[i]
 		currentADX := adxValues[i]
-		currentEMA := ema50[i]
+		currentEMA := emaTrend[i]
 		currentRSI := rsiValues[i]
 		
-		vp := analysis.CalculateVolumeProfile(window, e.Config.BinSizePct, e.Config.ValueAreaPct)
-		
-		// Check Patterns (Not used in logic but passed)
-		patternWindow := []model.Candle{e.Candles[i-1], e.Candles[i]}
-		isBull, isBear, patternName := analysis.CheckPatterns(patternWindow)
-		
-		// 2. Manage Exits (Dynamic TP based on RSI at Middle Band)
-		e.checkExits(currentCandle, vp, uBB, mBB, lBB, currentRSI, isBull, isBear)
+		// 2. Manage Exits
+		e.checkExits(currentCandle, uBB, mBB, lBB, currentRSI)
 		
 		// 3. Check Entries
 		if i+1 < len(e.Candles) {
 			nextOpen := e.Candles[i+1].Open
-			e.checkEntries(currentCandle, uBB, lBB, currentADX, currentEMA, currentRSI, nextOpen, e.Candles[i+1].Timestamp, vp, isBull, isBear, patternName)
+			e.checkEntries(currentCandle, uBB, lBB, currentADX, currentEMA, currentRSI, nextOpen, e.Candles[i+1].Timestamp)
 		}
 	}
 }
 
-func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi float64, entryPrice float64, entryTime int64, vp analysis.VolumeProfile, isBull, isBear bool, patternName string) {
-	// Proximity Threshold - REMOVED VP Condition
-	
-	// ADX Filter: Skip entry if trend is too strong (ADX > Threshold)
+func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi float64, entryPrice float64, entryTime int64) {
+	// ADX Filter
 	if adx > e.Config.ADXThreshold {
 		return
 	}
 	
-	// Trend Filter (EMA 50)
+	// Trend Filter
 	isUptrend := curr.Close > ema
 	isDowntrend := curr.Close < ema
 	
@@ -97,11 +93,11 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 	isBelowLower := curr.Close < lower
 	isAboveUpper := curr.Close > upper
 	
-	// Strategy 2: RSI Extremes (Oversold/Overbought)
-	isOversold := rsi < 30
-	isOverbought := rsi > 70
+	// Strategy 2: RSI Extremes
+	isOversold := rsi < e.Config.RSIOversold
+	isOverbought := rsi > e.Config.RSIOverbought
 	
-	// Long Entry: (BB Lower OR RSI Oversold) AND Uptrend
+	// Long Entry
 	if (isBelowLower || isOversold) && isUptrend {
 		pattern := "BB Lower"
 		if !isBelowLower { pattern = "RSI Oversold" }
@@ -119,7 +115,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 		e.Trades = append(e.Trades, t)
 	}
 	
-	// Short Entry: (BB Upper OR RSI Overbought) AND Downtrend
+	// Short Entry
 	if (isAboveUpper || isOverbought) && isDowntrend {
 		pattern := "BB Upper"
 		if !isAboveUpper { pattern = "RSI Overbought" }
@@ -138,37 +134,27 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 	}
 }
 
-func (e *Engine) checkExits(curr model.Candle, vp analysis.VolumeProfile, upperBB, middleBB, lowerBB, rsi float64, isBull, isBear bool) {
+func (e *Engine) checkExits(curr model.Candle, upperBB, middleBB, lowerBB, rsi float64) {
 	buffer := e.Config.StopLossBuffer / 100.0
 	
-	// Targets
-	targetOppositeLong := upperBB
-	targetOppositeShort := lowerBB
-	targetMiddle := middleBB
-
 	// Long Exits
 	var activeLongs []*model.Trade
 	for _, t := range e.ActiveLongs {
 		closed := false
 		
-		// Stop Loss
 		if curr.Close < t.EntryPrice * (1.0 - buffer) {
 			e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
 			closed = true
 		} else {
-			// Dynamic Exit Logic
-			// 1. Check if Opposite Band is hit (Ultimate Goal)
-			if curr.High >= targetOppositeLong {
-				e.closeTrade(t, targetOppositeLong, curr.Timestamp, "Target(UpperBB)")
+			if curr.High >= upperBB {
+				e.closeTrade(t, upperBB, curr.Timestamp, "Target(UpperBB)")
 				closed = true
-			} else if curr.High >= targetMiddle {
-				// 2. Check Middle Band Reached
-				// Decision: Hold if Momentum is Strong (RSI > 55), else Close
-				if rsi <= 55 {
-					e.closeTrade(t, targetMiddle, curr.Timestamp, "Target(MiddleBB-Weak)")
+			} else if curr.High >= middleBB {
+				// Check Weak Momentum
+				if rsi <= e.Config.RSIWeakLong {
+					e.closeTrade(t, middleBB, curr.Timestamp, "Target(MiddleBB-Weak)")
 					closed = true
 				}
-				// If rsi > 55, we HOLD for Upper Band!
 			}
 		}
 		
@@ -183,22 +169,19 @@ func (e *Engine) checkExits(curr model.Candle, vp analysis.VolumeProfile, upperB
 	for _, t := range e.ActiveShorts {
 		closed := false
 		
-		// Stop Loss
 		if curr.Close > t.EntryPrice * (1.0 + buffer) {
 			e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
 			closed = true
 		} else {
-			// Dynamic Exit Logic
-			if curr.Low <= targetOppositeShort {
-				e.closeTrade(t, targetOppositeShort, curr.Timestamp, "Target(LowerBB)")
+			if curr.Low <= lowerBB {
+				e.closeTrade(t, lowerBB, curr.Timestamp, "Target(LowerBB)")
 				closed = true
-			} else if curr.Low <= targetMiddle {
-				// Decision: Hold if Momentum is Strong (RSI < 45), else Close
-				if rsi >= 45 {
-					e.closeTrade(t, targetMiddle, curr.Timestamp, "Target(MiddleBB-Weak)")
+			} else if curr.Low <= middleBB {
+				// Check Weak Momentum
+				if rsi >= e.Config.RSIWeakShort {
+					e.closeTrade(t, middleBB, curr.Timestamp, "Target(MiddleBB-Weak)")
 					closed = true
 				}
-				// If rsi < 45, we HOLD for Lower Band!
 			}
 		}
 		

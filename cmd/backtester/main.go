@@ -29,12 +29,24 @@ func main() {
 	// 2. Configure Strategy (Scalping Setup)
 	cfg := backtest.Config{
 		LookbackPeriod: 288,   // 1 day (24 * 12)
-		BinSizePct:     0.01,  // 0.01% bin size (Fine resolution)
-		ValueAreaPct:   0.70,  // 70% VA
-		POCProximity:   0.1,   // 0.1% proximity (Tight entry)
 		StopLossBuffer: 0.5,   // 0.5% stop loss
 		Leverage:       10.0,  // 10x Leverage
-		ADXThreshold:   30.0,  // Filter strong trends
+		
+		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)
+		// For high frequency: disable or set very high
+		ADXThreshold:   100.0, 
+		
+		// Indicator Settings
+		BBPeriod:   20,
+		BBStdDev:   1.5,
+		EMAPeriod:  50,
+		RSIPeriod:  14,
+		
+		// Strategy Thresholds
+		RSIOversold:   30.0,
+		RSIOverbought: 70.0,
+		RSIWeakLong:   55.0,
+		RSIWeakShort:  45.0,
 	}
 
 	// 3. Run Backtest
