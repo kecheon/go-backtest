@@ -75,8 +75,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower float64, entryPric
 	// Proximity Threshold
 	prox := e.Config.POCProximity / 100.0 
 	
-	// Bollinger Band Mean Reversion Strategy
-	// Condition: Price outside bands (Overextended) AND Support/Resistance from Volume Profile
+	// Bollinger Band Mean Reversion Strategy (NO CANDLE PATTERNS - PROVEN BEST)
 	
 	// Long Entry: Close < Lower Band AND Near VAL
 	distToVal := math.Abs(curr.Close - vp.VAL)
@@ -91,7 +90,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower float64, entryPric
 			Side:       "Long",
 			Size:       1.0, 
 			Active:     true,
-			EntryPattern: patternName + " + BB Lower",
+			EntryPattern: "BB Lower",
 		}
 		e.ActiveLongs = append(e.ActiveLongs, t)
 		e.Trades = append(e.Trades, t)
@@ -110,7 +109,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower float64, entryPric
 			Side:       "Short",
 			Size:       1.0,
 			Active:     true,
-			EntryPattern: patternName + " + BB Upper",
+			EntryPattern: "BB Upper",
 		}
 		e.ActiveShorts = append(e.ActiveShorts, t)
 		e.Trades = append(e.Trades, t)
