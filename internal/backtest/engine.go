@@ -50,9 +50,9 @@ func (e *Engine) Run() {
 		return
 	}
 
-	// Pre-calculate Indicators using Config parameters
+	// Pre-calculate Indicators
 	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, e.Config.BBPeriod, e.Config.BBStdDev)
-	adxValues := analysis.CalculateADX(e.Candles, 14) // ADX period usually fixed at 14, or add to config if needed
+	adxValues := analysis.CalculateADX(e.Candles, 14)
 	emaTrend := analysis.CalculateEMA(e.Candles, e.Config.EMAPeriod)
 	rsiValues := analysis.CalculateRSI(e.Candles, e.Config.RSIPeriod)
 
@@ -60,7 +60,6 @@ func (e *Engine) Run() {
 		// 1. Prepare Data
 		currentCandle := e.Candles[i]
 		
-		// Current Indicators
 		uBB := upperBB[i]
 		mBB := middleBB[i]
 		lBB := lowerBB[i]
@@ -68,7 +67,7 @@ func (e *Engine) Run() {
 		currentEMA := emaTrend[i]
 		currentRSI := rsiValues[i]
 		
-		// 2. Manage Exits
+		// 2. Manage Exits (Dynamic TP based on RSI at Middle Band)
 		e.checkExits(currentCandle, uBB, mBB, lBB, currentRSI)
 		
 		// 3. Check Entries
@@ -85,7 +84,7 @@ func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema, rsi flo
 		return
 	}
 	
-	// Trend Filter
+	// Trend Filter (EMA 50)
 	isUptrend := curr.Close > ema
 	isDowntrend := curr.Close < ema
 	
