@@ -57,30 +57,35 @@ func main() {
 		Leverage:               20.0,   // 20x Leverage (Margin $50)
 	}
 
-	// 5. Configure Strategy (Scalping Setup)
-	strategyCfg := backtest.DefaultStrategyConfig{
-		StopLossBuffer: 2.0, // 0.5% stop loss
-		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)
-		// For high frequency: disable or set very high
-		ADXThreshold: 40.0,
+	/*
+		// 5. Configure Default Strategy (Bollinger Bands)
+		strategyCfg := backtest.DefaultStrategyConfig{
+			StopLossBuffer: 2.0, // 0.5% stop loss
+			ADXThreshold:   40.0,
+			BBPeriod:       20,
+			BBStdDev:       1.5,
+			EMAPeriod:      60,
+			RSIPeriod:      14,
+			RSIOversold:    30.0,
+			RSIOverbought:  70.0,
+			RSIWeakLong:    55.0,
+			RSIWeakShort:   45.0,
+		}
+		strategy := backtest.NewDefaultStrategy(strategyCfg)
+	*/
 
-		// Indicator Settings
-		BBPeriod:  20,
-		BBStdDev:  1.5,
-		EMAPeriod: 60,
-		RSIPeriod: 14,
-
-		// Strategy Thresholds
-		RSIOversold:   30.0,
-		RSIOverbought: 70.0,
-		RSIWeakLong:   55.0,
-		RSIWeakShort:  45.0,
+	// 5. Configure MACD Strategy
+	macdCfg := backtest.MACDStrategyConfig{
+		FastPeriod:     12,
+		SlowPeriod:     26,
+		SignalPeriod:   9,
+		StopLossBuffer: 2.0,
 	}
+	strategy := backtest.NewMACDStrategy(macdCfg)
 
 	// 6. Run Backtest
-	strategy := backtest.NewDefaultStrategy(strategyCfg)
 	engine := backtest.NewEngine(candles, engineCfg, strategy)
-	fmt.Println("Running backtest...")
+	fmt.Println("Running backtest with MACD Strategy...")
 	engine.Run()
 
 	// 7. Report Results
