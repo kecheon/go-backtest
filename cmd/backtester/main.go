@@ -25,19 +25,20 @@ func main() {
 		Leverage:               10.0,
 	}
 
-	// 5. Configure MACD Strategy (Common settings)
-	macdCfg := backtest.MACDStrategyConfig{
-		FastPeriod:       12,
-		SlowPeriod:       26,
-		SignalPeriod:     9,
-		StopLossBuffer:   1.5,
-		TakeProfitBuffer: 1.5,
-		VolumePeriod:     20,
-		MinVolMult:       1.1,
-		ZScorePeriod:     20,
-		ZScoreThreshold:  1.5,
-		ADXThreshold:     35.0,
+	// 5. Configure Default Strategy (Bollinger Bands)
+	strategyCfg := backtest.DefaultStrategyConfig{
+		StopLossBuffer: 2.0, // 0.5% stop loss
+		ADXThreshold:   40.0,
+		BBPeriod:       20,
+		BBStdDev:       1.5,
+		EMAPeriod:      60,
+		RSIPeriod:      14,
+		RSIOversold:    30.0,
+		RSIOverbought:  70.0,
+		RSIWeakLong:    55.0,
+		RSIWeakShort:   45.0,
 	}
+	// Fixed strategyCfg above - actually let's re-read config struct to be sure.
 
 	var allTrades []*model.Trade
 	var totalInitialCapital float64
@@ -60,7 +61,7 @@ func main() {
 			continue
 		}
 
-		// 3. Download/Load 1H Data
+		// 3. Download/Load 1H Data (Even if not used by DefaultStrategy, for consistent loading)
 		filename1H := fmt.Sprintf("%s_%s_%dM.csv", symbol, "1H", months)
 		if _, err := os.Stat(filename1H); os.IsNotExist(err) {
 			_, err = downloader.FetchAndSave(symbol, "1H", months)
@@ -76,7 +77,7 @@ func main() {
 		}
 
 		// 6. Run Backtest for this symbol
-		strategy := backtest.NewMACDStrategy(macdCfg)
+		strategy := backtest.NewDefaultStrategy(strategyCfg)
 		strategy.SetHigherTimeframeData(candles1H)
 		engine := backtest.NewEngine(candles, engineCfg, strategy)
 		engine.Run()
@@ -88,7 +89,7 @@ func main() {
 
 	// 7. Report Aggregated Results
 	stats := reporting.CalculateStats(allTrades, totalInitialCapital)
-	fmt.Printf("\n=== Aggregated Backtest Results (%d Symbols) ===\n", len(symbols))
+	fmt.Printf("\n=== Aggregated Backtest Results (DefaultStrategy - %d Symbols) ===\n", len(symbols))
 	fmt.Printf("Initial Capital: $%.2f\n", stats.InitialCapital)
 	fmt.Printf("Final Capital:   $%.2f (ROI: %.2f%%)\n", stats.FinalCapital, stats.ROI)
 	fmt.Printf("Total Trades: %d (Long: %d, Short: %d)\n", stats.TotalTrades, stats.LongCount, stats.ShortCount)
