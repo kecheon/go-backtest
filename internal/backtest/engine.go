@@ -84,6 +84,14 @@ func (e *Engine) processExits(i int) {
 }
 
 func (e *Engine) executeEntry(side string, pattern string, entryPrice float64, entryTime int64) {
+	// Prevent duplicate active trades for the same side
+	if side == "Long" && len(e.ActiveLongs) > 0 {
+		return
+	}
+	if side == "Short" && len(e.ActiveShorts) > 0 {
+		return
+	}
+
 	// Position Sizing: Fixed USDT Value
 	requiredMargin := e.Config.FixedPositionValueUSDT / e.Config.Leverage
 

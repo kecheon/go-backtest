@@ -53,8 +53,8 @@ func main() {
 	engineCfg := backtest.EngineConfig{
 		LookbackPeriod:         288,    // 1 day (24 * 12)
 		InitialCapital:         1000.0, // Start with $10,000
-		FixedPositionValueUSDT: 2000.0, // Always trade 			,000 worth (Margin = 1000/Lev)
-		Leverage:               20.0,   // 20x Leverage (Margin $50)
+		FixedPositionValueUSDT: 1000.0, // Always trade 			,000 worth (Margin = 1000/Lev)
+		Leverage:               10.0,   // 20x Leverage (Margin $50)
 	}
 
 	/*
@@ -76,10 +76,15 @@ func main() {
 
 	// 5. Configure MACD Strategy
 	macdCfg := backtest.MACDStrategyConfig{
-		FastPeriod:     12,
-		SlowPeriod:     26,
-		SignalPeriod:   9,
-		StopLossBuffer: 2.0,
+		FastPeriod:       12,
+		SlowPeriod:       26,
+		SignalPeriod:     9,
+		StopLossBuffer:   1.5,
+		TakeProfitBuffer: 1.5,
+		VolumePeriod:     20,
+		MinVolMult:       1.1,
+		ZScorePeriod:     20,
+		ZScoreThreshold:  1.5,
 	}
 	strategy := backtest.NewMACDStrategy(macdCfg)
 

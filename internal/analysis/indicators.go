@@ -204,3 +204,43 @@ func CalculateADX(candles []model.Candle, period int) []float64 {
 
 	return adx
 }
+
+// CalculateVWAPZScore calculates the Z-Score of price relative to Volume Weighted Average Price (VWAP).
+func CalculateVWAPZScore(candles []model.Candle, period int) []float64 {
+	length := len(candles)
+	zscore := make([]float64, length)
+	if length < period {
+		return zscore
+	}
+
+	for i := period - 1; i < length; i++ {
+		var sumPV, sumV float64
+		// Calculate VWAP for the period
+		for j := 0; j < period; j++ {
+			c := candles[i-j]
+			sumPV += c.Close * c.Volume
+			sumV += c.Volume
+		}
+
+		if sumV == 0 {
+			continue
+		}
+		vwap := sumPV / sumV
+
+		// Calculate Volume Weighted Standard Deviation
+		var sumWeightedSqDiff float64
+		for j := 0; j < period; j++ {
+			c := candles[i-j]
+			diff := c.Close - vwap
+			sumWeightedSqDiff += c.Volume * (diff * diff)
+		}
+		
+		vwStdDev := math.Sqrt(sumWeightedSqDiff / sumV)
+
+		if vwStdDev != 0 {
+			zscore[i] = (candles[i].Close - vwap) / vwStdDev
+		}
+	}
+
+	return zscore
+}
