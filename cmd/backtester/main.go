@@ -9,72 +9,23 @@ import (
 	"go-backtesting/internal/reporting"
 	"os"
 	"strconv"
-	"time"
 )
 
 func main() {
-	// 1. Data Configuration
-	dataCfg := struct {
-		Symbol    string
-		Timeframe string
-		Months    int
-	}{
-		Symbol:    "BTC-USDT-SWAP",
-		Timeframe: "5m",
-		Months:    12, // 1 Year
-	}
+	// 1. Multi-Symbol Configuration
+	symbols := []string{"BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP", "DOGE-USDT-SWAP"}
+	timeframe := "5m"
+	months := 12
 
-	// 2. Check or Download Data
-	filename := fmt.Sprintf("%s_%s_%dM.csv", dataCfg.Symbol, dataCfg.Timeframe, dataCfg.Months)
-	if _, err := os.Stat(filename); os.IsNotExist(err) {
-		fmt.Printf("Data file %s not found. Downloading...\n", filename)
-		filename, err = downloader.FetchAndSave(dataCfg.Symbol, dataCfg.Timeframe, dataCfg.Months)
-		if err != nil {
-			fmt.Println("Error downloading data:", err)
-			return
-		}
-	}
-
-	// 3. Load 5m Data
-	candles, err := loadCandles(filename)
-	if err != nil {
-		fmt.Println("Error loading data:", err)
-		return
-	}
-	fmt.Printf("Loaded %d candles (5m) from %s\n", len(candles), filename)
-
-	// 3b. Load or Download 1H Data for trend filter
-	filename1H := fmt.Sprintf("%s_%s_%dM.csv", dataCfg.Symbol, "1H", dataCfg.Months)
-	if _, err := os.Stat(filename1H); os.IsNotExist(err) {
-		fmt.Printf("1H Data file %s not found. Downloading...\n", filename1H)
-		filename1H, err = downloader.FetchAndSave(dataCfg.Symbol, "1H", dataCfg.Months)
-		if err != nil {
-			fmt.Println("Error downloading 1H data:", err)
-			return
-		}
-	}
-	candles1H, err := loadCandles(filename1H)
-	if err != nil {
-		fmt.Println("Error loading 1H data:", err)
-		return
-	}
-	fmt.Printf("Loaded %d candles (1H) from %s\n", len(candles1H), filename1H)
-
-	if len(candles) > 0 {
-		start := time.Unix(candles[0].Timestamp/1000, 0)
-		end := time.Unix(candles[len(candles)-1].Timestamp/1000, 0)
-		fmt.Printf("Data Range: %s to %s\n", start.Format("2006-01-02"), end.Format("2006-01-02"))
-	}
-
-	// 4. Configure Backtest Engine
+	// 4. Configure Backtest Engine (Common settings)
 	engineCfg := backtest.EngineConfig{
-		LookbackPeriod:         288,    // 1 day (24 * 12)
-		InitialCapital:         1000.0, // Start with $10,000
-		FixedPositionValueUSDT: 1000.0, // Always trade 			,000 worth (Margin = 1000/Lev)
-		Leverage:               10.0,   // 20x Leverage (Margin $50)
+		LookbackPeriod:         288,
+		InitialCapital:         1000.0,
+		FixedPositionValueUSDT: 1000.0,
+		Leverage:               10.0,
 	}
 
-	// 5. Configure MACD Strategy
+	// 5. Configure MACD Strategy (Common settings)
 	macdCfg := backtest.MACDStrategyConfig{
 		FastPeriod:       12,
 		SlowPeriod:       26,
@@ -87,40 +38,69 @@ func main() {
 		ZScoreThreshold:  1.5,
 		ADXThreshold:     35.0,
 	}
-	strategy := backtest.NewMACDStrategy(macdCfg)
-	strategy.SetHigherTimeframeData(candles1H)
 
-	// 6. Run Backtest
-	engine := backtest.NewEngine(candles, engineCfg, strategy)
-	fmt.Println("Running backtest with MACD Strategy...")
-	engine.Run()
+	var allTrades []*model.Trade
+	var totalInitialCapital float64
 
-	// 7. Report Results
-	stats := reporting.CalculateStats(engine.Trades, engineCfg.InitialCapital)
-	fmt.Printf("\n=== Backtest Results ===\n")
+	for _, symbol := range symbols {
+		fmt.Printf("\n--- Processing %s ---\n", symbol)
+
+		// 2. Download/Load 5m Data
+		filename := fmt.Sprintf("%s_%s_%dM.csv", symbol, timeframe, months)
+		if _, err := os.Stat(filename); os.IsNotExist(err) {
+			filename, err = downloader.FetchAndSave(symbol, timeframe, months)
+			if err != nil {
+				fmt.Printf("Error downloading %s: %v\n", symbol, err)
+				continue
+			}
+		}
+		candles, err := loadCandles(filename)
+		if err != nil {
+			fmt.Printf("Error loading %s: %v\n", symbol, err)
+			continue
+		}
+
+		// 3. Download/Load 1H Data
+		filename1H := fmt.Sprintf("%s_%s_%dM.csv", symbol, "1H", months)
+		if _, err := os.Stat(filename1H); os.IsNotExist(err) {
+			_, err = downloader.FetchAndSave(symbol, "1H", months)
+			if err != nil {
+				fmt.Printf("Error downloading 1H %s: %v\n", symbol, err)
+				continue
+			}
+		}
+		candles1H, err := loadCandles(filename1H)
+		if err != nil {
+			fmt.Printf("Error loading 1H %s: %v\n", symbol, err)
+			continue
+		}
+
+		// 6. Run Backtest for this symbol
+		strategy := backtest.NewMACDStrategy(macdCfg)
+		strategy.SetHigherTimeframeData(candles1H)
+		engine := backtest.NewEngine(candles, engineCfg, strategy)
+		engine.Run()
+
+		allTrades = append(allTrades, engine.Trades...)
+		totalInitialCapital += engineCfg.InitialCapital
+		fmt.Printf("Completed %s: %d trades\n", symbol, len(engine.Trades))
+	}
+
+	// 7. Report Aggregated Results
+	stats := reporting.CalculateStats(allTrades, totalInitialCapital)
+	fmt.Printf("\n=== Aggregated Backtest Results (%d Symbols) ===\n", len(symbols))
 	fmt.Printf("Initial Capital: $%.2f\n", stats.InitialCapital)
 	fmt.Printf("Final Capital:   $%.2f (ROI: %.2f%%)\n", stats.FinalCapital, stats.ROI)
 	fmt.Printf("Total Trades: %d (Long: %d, Short: %d)\n", stats.TotalTrades, stats.LongCount, stats.ShortCount)
 	fmt.Printf("Win Rate:     %.2f%% (Wins: %d, Losses: %d)\n", stats.WinRate, stats.WinCount, stats.LossCount)
 	fmt.Printf("Profit Factor: %.2f\n", stats.ProfitFactor)
-	fmt.Printf("Total PnL:     %.2f\n", stats.TotalPnL)
 	fmt.Printf("Max Drawdown:  %.2f\n", stats.MaxDrawdown)
 	fmt.Printf("Avg Win:       %.2f\n", stats.AvgWin)
 	fmt.Printf("Avg Loss:      %.2f\n", stats.AvgLoss)
-	fmt.Printf("Max Consec Wins:   %d\n", stats.MaxConsecutiveWins)
-	fmt.Printf("Max Consec Losses: %d\n", stats.MaxConsecutiveLosses)
-	fmt.Printf("Avg Duration:      %s\n", stats.AvgDuration)
+	fmt.Printf("Avg Duration:  %s\n", stats.AvgDuration)
 
 	// Save Logs
-	saveTradeLog(engine.Trades)
-
-	// Save Chart
-	err = reporting.GenerateHTMLChart(candles, engine.Trades, "chart.html")
-	if err != nil {
-		fmt.Println("Error saving chart:", err)
-	} else {
-		fmt.Println("Chart saved to chart.html")
-	}
+	saveTradeLog(allTrades)
 }
 
 func loadCandles(path string) ([]model.Candle, error) {
