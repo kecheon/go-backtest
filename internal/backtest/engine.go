@@ -2,34 +2,20 @@ package backtest
 
 import (
 	"fmt"
-	"go-backtesting/internal/analysis"
 	"go-backtesting/internal/model"
 )
 
-type Config struct {
+type EngineConfig struct {
 	LookbackPeriod         int
 	InitialCapital         float64 // Starting capital (e.g. 10000.0)
 	FixedPositionValueUSDT float64 // Fixed trade size in USDT (e.g. 1000.0)
-	StopLossBuffer         float64 // % buffer for stop loss
 	Leverage               float64 // Leverage multiplier (e.g. 10.0)
-	ADXThreshold           float64 // ADX threshold to filter out strong trends (e.g. 30.0)
-
-	// Indicator Settings
-	BBPeriod  int
-	BBStdDev  float64
-	EMAPeriod int
-	RSIPeriod int
-
-	// Strategy Thresholds
-	RSIOversold   float64
-	RSIOverbought float64
-	RSIWeakLong   float64
-	RSIWeakShort  float64
 }
 
 type Engine struct {
-	Candles []model.Candle
-	Config  Config
+	Candles  []model.Candle
+	Config   EngineConfig
+	Strategy Strategy
 
 	Trades         []*model.Trade
 	ActiveLongs    []*model.Trade
@@ -39,10 +25,11 @@ type Engine struct {
 	TradeIDCounter int
 }
 
-func NewEngine(candles []model.Candle, cfg Config) *Engine {
+func NewEngine(candles []model.Candle, cfg EngineConfig, strategy Strategy) *Engine {
 	return &Engine{
 		Candles:        candles,
 		Config:         cfg,
+		Strategy:       strategy,
 		CurrentBalance: cfg.InitialCapital,
 	}
 }
@@ -53,116 +40,31 @@ func (e *Engine) Run() {
 		return
 	}
 
-	upperBB, middleBB, lowerBB := analysis.CalculateBollingerBands(e.Candles, e.Config.BBPeriod, e.Config.BBStdDev)
-	adxValues := analysis.CalculateADX(e.Candles, 14)
-	emaTrend := analysis.CalculateEMA(e.Candles, e.Config.EMAPeriod)
-	rsiValues := analysis.CalculateRSI(e.Candles, e.Config.RSIPeriod)
+	// Initialize strategy (pre-calculate indicators)
+	e.Strategy.Init(e.Candles)
 
 	for i := e.Config.LookbackPeriod; i < len(e.Candles); i++ {
-		currentCandle := e.Candles[i]
+		// 1. Manage Exits
+		e.processExits(i)
 
-		uBB := upperBB[i]
-		mBB := middleBB[i]
-		lBB := lowerBB[i]
-		currentADX := adxValues[i]
-		currentEMA := emaTrend[i]
-		currentRSI := rsiValues[i]
-
-		// 2. Manage Exits
-		e.checkExits(currentCandle, uBB, mBB, lBB, currentRSI)
-
-		// 3. Check Entries
-		if i+1 < len(e.Candles) {
+		// 2. Check Entries
+		signal, pattern := e.Strategy.OnCandle(i, e.Candles)
+		if signal != "" && i+1 < len(e.Candles) {
 			nextOpen := e.Candles[i+1].Open
-			e.checkEntries(currentCandle, uBB, lBB, currentADX, currentEMA, nextOpen, e.Candles[i+1].Timestamp)
+			entryTime := e.Candles[i+1].Timestamp
+			e.executeEntry(signal, pattern, nextOpen, entryTime)
 		}
 	}
 }
 
-func (e *Engine) checkEntries(curr model.Candle, upper, lower, adx, ema float64, entryPrice float64, entryTime int64) {
-	// ADX Filter
-	if adx > e.Config.ADXThreshold {
-		return
-	}
-
-	// Position Sizing: Fixed USDT Value
-	// Required Margin = Position Value / Leverage
-	requiredMargin := e.Config.FixedPositionValueUSDT / e.Config.Leverage
-
-	// Check if we have enough balance
-	if e.CurrentBalance < requiredMargin {
-		return // Not enough balance to open trade
-	}
-
-	// Trade Size = Position Value / Entry Price
-	tradeSize := e.Config.FixedPositionValueUSDT / entryPrice
-
-	// Trend Filter (EMA 50)
-	isUptrend := curr.Close > ema
-	isDowntrend := curr.Close < ema
-
-	isBelowLower := curr.Close < lower
-	isAboveUpper := curr.Close > upper
-
-	// Long Entry
-	if isBelowLower && isUptrend {
-		pattern := "BB Lower"
-
-		t := &model.Trade{
-			ID:           e.nextID(),
-			EntryTime:    entryTime,
-			EntryPrice:   entryPrice,
-			Side:         "Long",
-			Size:         tradeSize,
-			Active:       true,
-			EntryPattern: pattern + " + EMA Up",
-		}
-		e.ActiveLongs = append(e.ActiveLongs, t)
-		e.Trades = append(e.Trades, t)
-	}
-
-	// Short Entry
-	if isAboveUpper && isDowntrend {
-		pattern := "BB Upper"
-
-		t := &model.Trade{
-			ID:           e.nextID(),
-			EntryTime:    entryTime,
-			EntryPrice:   entryPrice,
-			Side:         "Short",
-			Size:         tradeSize,
-			Active:       true,
-			EntryPattern: pattern + " + EMA Down",
-		}
-		e.ActiveShorts = append(e.ActiveShorts, t)
-		e.Trades = append(e.Trades, t)
-	}
-}
-
-func (e *Engine) checkExits(curr model.Candle, upperBB, middleBB, lowerBB, rsi float64) {
-	buffer := e.Config.StopLossBuffer / 100.0
-
+func (e *Engine) processExits(i int) {
 	// Long Exits
 	var activeLongs []*model.Trade
 	for _, t := range e.ActiveLongs {
-		closed := false
-
-		if curr.Close < t.EntryPrice*(1.0-buffer) {
-			e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
-			closed = true
+		shouldExit, price, reason := e.Strategy.OnExit(i, e.Candles, t)
+		if shouldExit {
+			e.closeTrade(t, price, e.Candles[i].Timestamp, reason)
 		} else {
-			if curr.High >= upperBB {
-				e.closeTrade(t, upperBB, curr.Timestamp, "Target(UpperBB)")
-				closed = true
-			} else if curr.High >= middleBB {
-				if rsi <= e.Config.RSIWeakLong {
-					e.closeTrade(t, middleBB, curr.Timestamp, "Target(MiddleBB-Weak)")
-					closed = true
-				}
-			}
-		}
-
-		if !closed {
 			activeLongs = append(activeLongs, t)
 		}
 	}
@@ -171,28 +73,44 @@ func (e *Engine) checkExits(curr model.Candle, upperBB, middleBB, lowerBB, rsi f
 	// Short Exits
 	var activeShorts []*model.Trade
 	for _, t := range e.ActiveShorts {
-		closed := false
-
-		if curr.Close > t.EntryPrice*(1.0+buffer) {
-			e.closeTrade(t, curr.Close, curr.Timestamp, "StopLoss")
-			closed = true
+		shouldExit, price, reason := e.Strategy.OnExit(i, e.Candles, t)
+		if shouldExit {
+			e.closeTrade(t, price, e.Candles[i].Timestamp, reason)
 		} else {
-			if curr.Low <= lowerBB {
-				e.closeTrade(t, lowerBB, curr.Timestamp, "Target(LowerBB)")
-				closed = true
-			} else if curr.Low <= middleBB {
-				if rsi >= e.Config.RSIWeakShort {
-					e.closeTrade(t, middleBB, curr.Timestamp, "Target(MiddleBB-Weak)")
-					closed = true
-				}
-			}
-		}
-
-		if !closed {
 			activeShorts = append(activeShorts, t)
 		}
 	}
 	e.ActiveShorts = activeShorts
+}
+
+func (e *Engine) executeEntry(side string, pattern string, entryPrice float64, entryTime int64) {
+	// Position Sizing: Fixed USDT Value
+	requiredMargin := e.Config.FixedPositionValueUSDT / e.Config.Leverage
+
+	// Check if we have enough balance
+	if e.CurrentBalance < requiredMargin {
+		return
+	}
+
+	tradeSize := e.Config.FixedPositionValueUSDT / entryPrice
+
+	t := &model.Trade{
+		ID:           e.nextID(),
+		EntryTime:    entryTime,
+		EntryPrice:   entryPrice,
+		Side:         side,
+		Size:         tradeSize,
+		Active:       true,
+		EntryPattern: pattern,
+	}
+
+	if side == "Long" {
+		e.ActiveLongs = append(e.ActiveLongs, t)
+	} else if side == "Short" {
+		e.ActiveShorts = append(e.ActiveShorts, t)
+	}
+
+	e.Trades = append(e.Trades, t)
 }
 
 func (e *Engine) closeTrade(t *model.Trade, price float64, time int64, reason string) {
@@ -201,32 +119,12 @@ func (e *Engine) closeTrade(t *model.Trade, price float64, time int64, reason st
 	t.Reason = reason
 	t.Active = false
 
-	// PnL Calculation (Leverage is already reflected in Position Size via Margin,
-	// but here we calculate PnL on the Position Value)
-	// Actually, Leverage affects Margin required, but PnL is purely (Exit - Entry) * Size.
-	// Wait, previous logic multiplied by Leverage:
-	// t.PnL = (t.ExitPrice - t.EntryPrice) * t.Size * lev
-	// If t.Size is the total Position Size (e.g. 0.1 BTC), then PnL is just Price Diff * Size.
-	// Leverage only determines HOW MUCH BALANCE is used.
-	// So I should REMOVE leverage from PnL calculation if t.Size is the full position size.
-
-	// Example: Balance $1000. Risk 50%. Margin $500. Lev 10x.
-	// Position Value = $5000.
-	// Price = $50000.
-	// Size = 0.1 BTC.
-	// Price moves to $51000 (+2%).
-	// PnL = (51000 - 50000) * 0.1 = 1000 * 0.1 = $100.
-	// ROI on Margin = 100 / 500 = 20%. (Price 2% * Lev 10 = 20%). Correct.
-
-	// So, PnL = (Exit - Entry) * Size.
-
 	if t.Side == "Long" {
 		t.PnL = (t.ExitPrice - t.EntryPrice) * t.Size
 	} else {
 		t.PnL = (t.EntryPrice - t.ExitPrice) * t.Size
 	}
 
-	// Update Balance (Compounding)
 	e.CurrentBalance += t.PnL
 }
 

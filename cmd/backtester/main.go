@@ -19,7 +19,7 @@ func main() {
 		Timeframe string
 		Months    int
 	}{
-		Symbol:    "DOGE-USDT-SWAP",
+		Symbol:    "BTC-USDT-SWAP",
 		Timeframe: "5m",
 		Months:    12, // 1 Year
 	}
@@ -49,15 +49,19 @@ func main() {
 		fmt.Printf("Data Range: %s to %s\n", start.Format("2006-01-02"), end.Format("2006-01-02"))
 	}
 
-	// 4. Configure Strategy (Scalping Setup)
-	cfg := backtest.Config{
+	// 4. Configure Backtest Engine
+	engineCfg := backtest.EngineConfig{
 		LookbackPeriod:         288,    // 1 day (24 * 12)
 		InitialCapital:         1000.0, // Start with $10,000
 		FixedPositionValueUSDT: 2000.0, // Always trade 			,000 worth (Margin = 1000/Lev)
-		StopLossBuffer:         2.0,    // 0.5% stop loss
 		Leverage:               20.0,   // 20x Leverage (Margin $50)
+	}
 
-		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)		// For high frequency: disable or set very high
+	// 5. Configure Strategy (Scalping Setup)
+	strategyCfg := backtest.DefaultStrategyConfig{
+		StopLossBuffer: 2.0, // 0.5% stop loss
+		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)
+		// For high frequency: disable or set very high
 		ADXThreshold: 40.0,
 
 		// Indicator Settings
@@ -73,13 +77,14 @@ func main() {
 		RSIWeakShort:  45.0,
 	}
 
-	// 5. Run Backtest
-	engine := backtest.NewEngine(candles, cfg)
+	// 6. Run Backtest
+	strategy := backtest.NewDefaultStrategy(strategyCfg)
+	engine := backtest.NewEngine(candles, engineCfg, strategy)
 	fmt.Println("Running backtest...")
 	engine.Run()
 
-	// 6. Report Results
-	stats := reporting.CalculateStats(engine.Trades, cfg.InitialCapital)
+	// 7. Report Results
+	stats := reporting.CalculateStats(engine.Trades, engineCfg.InitialCapital)
 	fmt.Printf("\n=== Backtest Results ===\n")
 	fmt.Printf("Initial Capital: $%.2f\n", stats.InitialCapital)
 	fmt.Printf("Final Capital:   $%.2f (ROI: %.2f%%)\n", stats.FinalCapital, stats.ROI)
