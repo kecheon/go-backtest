@@ -35,13 +35,30 @@ func main() {
 		}
 	}
 
-	// 3. Load Data
+	// 3. Load 5m Data
 	candles, err := loadCandles(filename)
 	if err != nil {
 		fmt.Println("Error loading data:", err)
 		return
 	}
-	fmt.Printf("Loaded %d candles from %s\n", len(candles), filename)
+	fmt.Printf("Loaded %d candles (5m) from %s\n", len(candles), filename)
+
+	// 3b. Load or Download 1H Data for trend filter
+	filename1H := fmt.Sprintf("%s_%s_%dM.csv", dataCfg.Symbol, "1H", dataCfg.Months)
+	if _, err := os.Stat(filename1H); os.IsNotExist(err) {
+		fmt.Printf("1H Data file %s not found. Downloading...\n", filename1H)
+		filename1H, err = downloader.FetchAndSave(dataCfg.Symbol, "1H", dataCfg.Months)
+		if err != nil {
+			fmt.Println("Error downloading 1H data:", err)
+			return
+		}
+	}
+	candles1H, err := loadCandles(filename1H)
+	if err != nil {
+		fmt.Println("Error loading 1H data:", err)
+		return
+	}
+	fmt.Printf("Loaded %d candles (1H) from %s\n", len(candles1H), filename1H)
 
 	if len(candles) > 0 {
 		start := time.Unix(candles[0].Timestamp/1000, 0)
@@ -57,23 +74,6 @@ func main() {
 		Leverage:               10.0,   // 20x Leverage (Margin $50)
 	}
 
-	/*
-		// 5. Configure Default Strategy (Bollinger Bands)
-		strategyCfg := backtest.DefaultStrategyConfig{
-			StopLossBuffer: 2.0, // 0.5% stop loss
-			ADXThreshold:   40.0,
-			BBPeriod:       20,
-			BBStdDev:       1.5,
-			EMAPeriod:      60,
-			RSIPeriod:      14,
-			RSIOversold:    30.0,
-			RSIOverbought:  70.0,
-			RSIWeakLong:    55.0,
-			RSIWeakShort:   45.0,
-		}
-		strategy := backtest.NewDefaultStrategy(strategyCfg)
-	*/
-
 	// 5. Configure MACD Strategy
 	macdCfg := backtest.MACDStrategyConfig{
 		FastPeriod:       12,
@@ -85,8 +85,10 @@ func main() {
 		MinVolMult:       1.1,
 		ZScorePeriod:     20,
 		ZScoreThreshold:  1.5,
+		ADXThreshold:     35.0,
 	}
 	strategy := backtest.NewMACDStrategy(macdCfg)
+	strategy.SetHigherTimeframeData(candles1H)
 
 	// 6. Run Backtest
 	engine := backtest.NewEngine(candles, engineCfg, strategy)

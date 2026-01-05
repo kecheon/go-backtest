@@ -112,6 +112,10 @@ func (e *Engine) executeEntry(side string, pattern string, entryPrice float64, e
 		EntryPattern: pattern,
 	}
 
+	// Strategy-specific initialization (e.g., initial StopLoss)
+	// We'll let the strategy update it on the first candle if needed, 
+	// but for now, we'll let it be managed in processExits.
+
 	if side == "Long" {
 		e.ActiveLongs = append(e.ActiveLongs, t)
 	} else if side == "Short" {

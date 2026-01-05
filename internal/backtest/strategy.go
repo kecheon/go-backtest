@@ -10,6 +10,9 @@ type Strategy interface {
 	// Init is called once before the simulation starts to pre-calculate indicators.
 	Init(candles []model.Candle)
 
+	// SetHigherTimeframeData provides context from a higher timeframe (e.g. 1H for 5m strategy)
+	SetHigherTimeframeData(candles []model.Candle)
+
 	// OnCandle evaluates the market at candle i and returns a signal.
 	// signal: "Long", "Short", or "" (no signal).
 	// pattern: A description of the entry pattern (e.g. "BB Lower + EMA Up").
@@ -64,6 +67,10 @@ func (s *DefaultStrategy) Init(candles []model.Candle) {
 	s.ADX = analysis.CalculateADX(candles, 14) // Hardcoded 14 in original
 	s.EMA = analysis.CalculateEMA(candles, s.Config.EMAPeriod)
 	s.RSI = analysis.CalculateRSI(candles, s.Config.RSIPeriod)
+}
+
+func (s *DefaultStrategy) SetHigherTimeframeData(candles []model.Candle) {
+	// Not used in DefaultStrategy
 }
 
 func (s *DefaultStrategy) OnCandle(i int, candles []model.Candle) (string, string) {

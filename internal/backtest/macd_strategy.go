@@ -22,6 +22,9 @@ type MACDStrategyConfig struct {
 	// Z-Score Filter
 	ZScorePeriod    int
 	ZScoreThreshold float64 // e.g. 2.0 (enter when Z < -2 for Long, Z > 2 for Short)
+
+	// Trend Filter
+	ADXThreshold float64 // e.g. 25
 }
 
 // MACDStrategy implements an improved MACD crossover strategy.
@@ -33,6 +36,13 @@ type MACDStrategy struct {
 	Histogram  []float64
 	AvgVolume  []float64
 	VWAPZScore []float64
+	ADX        []float64
+	ATR        []float64
+	AvgATR     []float64
+
+	// Higher Timeframe Data
+	HTFCandles []model.Candle
+	HTFEMA     []float64
 }
 
 func NewMACDStrategy(cfg MACDStrategyConfig) *MACDStrategy {
@@ -41,11 +51,26 @@ func NewMACDStrategy(cfg MACDStrategyConfig) *MACDStrategy {
 	}
 }
 
-func (s *MACDStrategy) Init(candles []model.Candle) {
+func (s *MACDStrategy) SetHigherTimeframeData(candles []model.Candle) {
+	s.HTFCandles = candles
 	closes := make([]float64, len(candles))
-	volumes := make([]float64, len(candles))
 	for i, c := range candles {
 		closes[i] = c.Close
+	}
+	// 1H EMA 50 for trend filter
+	s.HTFEMA = talib.Ema(closes, 50)
+}
+
+func (s *MACDStrategy) Init(candles []model.Candle) {
+	closes := make([]float64, len(candles))
+	highs := make([]float64, len(candles))
+	lows := make([]float64, len(candles))
+	volumes := make([]float64, len(candles))
+
+	for i, c := range candles {
+		closes[i] = c.Close
+		highs[i] = c.High
+		lows[i] = c.Low
 		volumes[i] = c.Volume
 	}
 
@@ -62,16 +87,43 @@ func (s *MACDStrategy) Init(candles []model.Candle) {
 
 	// Calculate VWAP Z-Score
 	s.VWAPZScore = analysis.CalculateVWAPZScore(candles, s.Config.ZScorePeriod)
+
+	// Calculate ADX
+	s.ADX = talib.Adx(highs, lows, closes, 14)
+
+	// Calculate ATR and its SMA for Volatility filter
+	s.ATR = talib.Atr(highs, lows, closes, 14)
+	s.AvgATR = talib.Sma(s.ATR, 20)
 }
 
 func (s *MACDStrategy) OnCandle(i int, candles []model.Candle) (string, string) {
-	if i < 4 || i >= len(s.MACDLine) { // Need at least 4 bars for 3-bar histogram trend
+	if i < 20 || i >= len(s.MACDLine) { // Need lookback
 		return "", ""
 	}
 
 	curr := candles[i]
 	avgVol := s.AvgVolume[i]
 	volumeOk := curr.Volume > avgVol*s.Config.MinVolMult
+	adxOk := s.ADX[i] < s.Config.ADXThreshold
+	volatilityOk := s.ATR[i] > s.AvgATR[i] // Trade only when volatility is expanding
+
+	// 1H Trend Filter
+	isHTFUptrend := true
+	isHTFDowntrend := true
+	if len(s.HTFCandles) > 0 {
+		htfIdx := -1
+		for j := len(s.HTFCandles) - 1; j >= 0; j-- {
+			if s.HTFCandles[j].Timestamp <= curr.Timestamp {
+				htfIdx = j
+				break
+			}
+		}
+
+		if htfIdx >= 0 {
+			isHTFUptrend = curr.Close > s.HTFEMA[htfIdx]
+			isHTFDowntrend = curr.Close < s.HTFEMA[htfIdx]
+		}
+	}
 
 	// 1. Check Z-Score condition in last 5 candles
 	zScoreOversold := false
@@ -88,30 +140,36 @@ func (s *MACDStrategy) OnCandle(i int, candles []model.Candle) (string, string) 
 	}
 
 	// 2. Check MACD Histogram trend (3 bars in a row)
-	// Long: Histogram[i] > Histogram[i-1] > Histogram[i-2] > Histogram[i-3]
 	histIncreasing := s.Histogram[i] > s.Histogram[i-1] &&
 		s.Histogram[i-1] > s.Histogram[i-2] &&
 		s.Histogram[i-2] > s.Histogram[i-3]
 
-	// Short: Histogram[i] < Histogram[i-1] < Histogram[i-2] < Histogram[i-3]
 	histDecreasing := s.Histogram[i] < s.Histogram[i-1] &&
 		s.Histogram[i-1] < s.Histogram[i-2] &&
 		s.Histogram[i-2] < s.Histogram[i-3]
 
 	// Long Entry:
-	// - Z-Score was oversold recently (last 5 candles)
-	// - MACD Histogram is gaining momentum (increasing for 3 bars)
+	// - Recent Z-Score Oversold
+	// - MACD Histogram increasing
 	// - Volume confirmation
-	if zScoreOversold && histIncreasing && volumeOk {
-		return "Long", "ZScore Recent Oversold + Hist Increasing"
+	// - 1H Trend is UP
+	// - ADX is low (non-trending)
+	// - Volatility expanding
+	// - Candle is Green (Close > Open)
+	if zScoreOversold && histIncreasing && volumeOk && isHTFUptrend && adxOk && volatilityOk && curr.Close > curr.Open {
+		return "Long", "ZScore + Hist + HTF Trend + Volatility + Green Candle"
 	}
 
 	// Short Entry:
-	// - Z-Score was overbought recently (last 5 candles)
-	// - MACD Histogram is losing momentum (decreasing for 3 bars)
+	// - Recent Z-Score Overbought
+	// - MACD Histogram decreasing
 	// - Volume confirmation
-	if zScoreOverbought && histDecreasing && volumeOk {
-		return "Short", "ZScore Recent Overbought + Hist Decreasing"
+	// - 1H Trend is DOWN
+	// - ADX is low (non-trending)
+	// - Volatility expanding
+	// - Candle is Red (Close < Open)
+	if zScoreOverbought && histDecreasing && volumeOk && isHTFDowntrend && adxOk && volatilityOk && curr.Close < curr.Open {
+		return "Short", "ZScore + Hist + HTF Trend + Volatility + Red Candle"
 	}
 
 	return "", ""
@@ -125,16 +183,14 @@ func (s *MACDStrategy) OnExit(i int, candles []model.Candle, t *model.Trade) (bo
 	curr := candles[i]
 	slBuffer := s.Config.StopLossBuffer / 100.0
 	tpBuffer := s.Config.TakeProfitBuffer / 100.0
-	// zscore := s.VWAPZScore[i]
 
 	if t.Side == "Long" {
-		// Stop Loss (Always Active)
+		// Stop Loss
 		if curr.Low <= t.EntryPrice*(1.0-slBuffer) {
 			return true, t.EntryPrice * (1.0 - slBuffer), "StopLoss"
 		}
 
-		// Conditional Take Profit:
-		// Exit if price has reached target AND MACD momentum is slowing down
+		// Conditional Take Profit
 		targetPrice := t.EntryPrice * (1.0 + tpBuffer)
 		momentumPreferable := s.Histogram[i] > s.Histogram[i-1]
 
@@ -145,13 +201,8 @@ func (s *MACDStrategy) OnExit(i int, candles []model.Candle, t *model.Trade) (bo
 			}
 			return true, exitPrice, "TakeProfit (Momentum Slowdown)"
 		}
-
-		// // Exit on Z-Score reversal (overbought)
-		// if zscore > s.Config.ZScoreThreshold {
-		// 	return true, curr.Close, "ZScore Exit (Overbought)"
-		// }
 	} else if t.Side == "Short" {
-		// Stop Loss (Always Active)
+		// Stop Loss
 		if curr.High >= t.EntryPrice*(1.0+slBuffer) {
 			return true, t.EntryPrice * (1.0 + slBuffer), "StopLoss"
 		}
@@ -167,11 +218,6 @@ func (s *MACDStrategy) OnExit(i int, candles []model.Candle, t *model.Trade) (bo
 			}
 			return true, exitPrice, "TakeProfit (Momentum Slowdown)"
 		}
-
-		// // Exit on Z-Score reversal (oversold)
-		// if zscore < -s.Config.ZScoreThreshold {
-		// 	return true, curr.Close, "ZScore Exit (Oversold)"
-		// }
 	}
 
 	return false, 0.0, ""

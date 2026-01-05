@@ -18,7 +18,8 @@ type Trade struct {
 	ExitPrice  float64
 	Size       float64
 	PnL        float64
-	Reason     string // "Target", "StopLoss", "Pattern"
+	StopLoss   float64 // Dynamic stop loss price
+	Reason     string  // "Target", "StopLoss", "Pattern"
 	Active     bool
 	// For analysis
 	EntryPattern string
