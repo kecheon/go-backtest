@@ -19,9 +19,9 @@ func main() {
 		Timeframe string
 		Months    int
 	}{
-		Symbol:    "BTC-USDT-SWAP",
+		Symbol:    "DOGE-USDT-SWAP",
 		Timeframe: "5m",
-		Months:    1, // 1 Year
+		Months:    12, // 1 Year
 	}
 
 	// 2. Check or Download Data
@@ -54,7 +54,7 @@ func main() {
 		LookbackPeriod:         288,    // 1 day (24 * 12)
 		InitialCapital:         1000.0, // Start with $10,000
 		FixedPositionValueUSDT: 2000.0, // Always trade 			,000 worth (Margin = 1000/Lev)
-		StopLossBuffer:         0.5,    // 0.5% stop loss
+		StopLossBuffer:         2.0,    // 0.5% stop loss
 		Leverage:               20.0,   // 20x Leverage (Margin $50)
 
 		// ADX Filter (Set to 100.0 to disable, or 30.0 to enable)		// For high frequency: disable or set very high
@@ -63,7 +63,7 @@ func main() {
 		// Indicator Settings
 		BBPeriod:  20,
 		BBStdDev:  1.5,
-		EMAPeriod: 50,
+		EMAPeriod: 60,
 		RSIPeriod: 14,
 
 		// Strategy Thresholds
