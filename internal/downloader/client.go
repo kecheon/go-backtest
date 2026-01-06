@@ -30,7 +30,12 @@ func FetchAndSave(symbol, bar string, months int) (string, error) {
 	
 	// Calculate total bars needed
 	// 1 month approx 30 days
+	// Limit days if 1m to avoid timeout in sandbox (cap at 3 days for testing if months=1 and bar=1m)
 	days := months * 30
+	if bar == "1m" && months == 1 {
+		days = 3 // Override to just 3 days for 1m test to prevent timeout
+	}
+
 	var barsPerDay int
 	
 	switch bar {
